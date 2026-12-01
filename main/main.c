@@ -51,6 +51,10 @@
 #include "dac_tas58xx.h"
 #endif
 
+#ifdef CONFIG_DSP_BRIDGE_ENABLE
+#include "dsp_bridge.h"
+#endif
+
 #include "iot_board.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -533,6 +537,10 @@ void app_main(void) {
   task_create_spiram(network_monitor_task, "net_mon", 4096, NULL, 5, NULL,
                      NULL);
   log_dram("web server");
+
+#ifdef CONFIG_DSP_BRIDGE_ENABLE
+  dsp_bridge_start();
+#endif
 
 #ifdef CONFIG_USB_AUDIO_SINK
   {

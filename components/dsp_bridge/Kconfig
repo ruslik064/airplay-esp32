@@ -1,0 +1,38 @@
+menu "DSP SigmaStudio Bridge"
+
+config DSP_BRIDGE_ENABLE
+    bool "Enable SigmaStudio TCP bridge (ADAU1467)"
+    default n
+
+config DSP_BRIDGE_SPI_HOST
+    int "SPI host (2 или 3)"
+    default 2
+config DSP_BRIDGE_PIN_SCLK
+    int "SCLK GPIO"
+    default 4
+config DSP_BRIDGE_PIN_MOSI
+    int "MOSI GPIO"
+    default 5
+config DSP_BRIDGE_PIN_MISO
+    int "MISO GPIO"
+    default 6
+config DSP_BRIDGE_PIN_CS
+    int "CS GPIO"
+    default 9
+config DSP_BRIDGE_PIN_RESET
+    int "DSP RESET GPIO (-1 = нет)"
+    default -1
+config DSP_BRIDGE_SPI_HZ
+    int "SPI clock, Hz"
+    default 8000000
+config DSP_BRIDGE_TCP_PORT
+    int "SigmaStudio TCP port"
+    default 8086
+config DSP_BRIDGE_SAFELOAD
+    bool "Handle safeload flag in hardware"
+    default y
+config DSP_BRIDGE_SAFELOAD_BASE
+    hex "Safeload base address (из экспорта SigmaStudio)"
+    default 0x6000
+
+endmenu
