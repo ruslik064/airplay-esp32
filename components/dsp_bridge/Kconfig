@@ -7,32 +7,54 @@ config DSP_BRIDGE_ENABLE
 config DSP_BRIDGE_SPI_HOST
     int "SPI host (2 или 3)"
     default 2
+
 config DSP_BRIDGE_PIN_SCLK
     int "SCLK GPIO"
     default 4
+
 config DSP_BRIDGE_PIN_MOSI
     int "MOSI GPIO"
     default 5
+
 config DSP_BRIDGE_PIN_MISO
     int "MISO GPIO"
     default 6
+
 config DSP_BRIDGE_PIN_CS
     int "CS GPIO"
     default 9
+
 config DSP_BRIDGE_PIN_RESET
     int "DSP RESET GPIO (-1 = нет)"
     default -1
+
+config DSP_BRIDGE_PIN_SELFBOOT
+    int "DSP SELFBOOT GPIO (-1 = нет)"
+    default -1
+    help
+        Пин SELFBOOT на ADAU1467. В режиме Selfboot Writer должен быть
+        в LOW на время записи EEPROM.
+
 config DSP_BRIDGE_SPI_HZ
     int "SPI clock, Hz"
-    default 8000000
+    default 4000000
+    help
+        4 MHz — безопасный старт. После проверки можно поднять до 8 MHz.
+
 config DSP_BRIDGE_TCP_PORT
     int "SigmaStudio TCP port"
     default 8086
+
 config DSP_BRIDGE_SAFELOAD
     bool "Handle safeload flag in hardware"
     default y
+
 config DSP_BRIDGE_SAFELOAD_BASE
     hex "Safeload base address (из экспорта SigmaStudio)"
     default 0x6000
+
+config DSP_BRIDGE_TASK_CORE
+    int "Core для sigma_tcp task (0 или 1)"
+    default 1
 
 endmenu
