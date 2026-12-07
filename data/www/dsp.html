@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset='UTF-8'>
+<meta name='viewport' content='width=device-width,initial-scale=1'>
+<title>DSP Control</title>
+<link rel='stylesheet' href='/app.css'>
+<style>
+  .state { font-family: ui-monospace, monospace; font-size: 13px;
+           padding: 8px 10px; border-radius: 6px; margin-top: 8px; }
+  .state.low  { background: rgba(210,153,34,0.18); color: #d29922;
+                border-left: 3px solid #d29922; }
+  .state.high { background: rgba(63,185,80,0.15); color: #3fb950;
+                border-left: 3px solid #3fb950; }
+  .state.err  { background: rgba(248,81,73,0.15); color: #f85149;
+                border-left: 3px solid #f85149; }
+</style>
+</head>
+<body>
+<script src='/shell.js'></script>
+<main class='page'>
+<h1>DSP Control</h1>
+
+<div class='card'>
+  <h2>SELFBOOT</h2>
+  <div class='form-group'>
+    <label class='row' style='display:flex;align-items:center;gap:12px;cursor:pointer'>
+      <input type='checkbox' id='sb-low' style='width:20px;height:20px'>
+      <span>Pull SELFBOOT pin to GND (slave mode, for EEPROM write)</span>
+    </label>
+  </div>
+  <div class='state' id='sb-state'>Loading…</div>
+  <p class='hint'>
+    ⚠ Changing SELFBOOT only takes effect on the next <b>DSP reset</b>.
+    After toggling, reset the ADAU (power-cycle, or via SigmaStudio → Reset)
+    for the new state to apply.
+  </p>
+</div>
+
+</main>
+
+<script>
+(function(){
+  var cb  = document.getElementById('sb-low');
+  var st  = document.getElementById('sb-state');
+  var busy = false;
+
+  function render(j) {
+    if (!j || !j.available) {
+      cb.disabled = true;
+      st.className = 'state err';
+      st.textContent = 'SELFBOOT pin not configured in firmware';
+      return;
+    }
+    cb.disabled = false;
+    cb.checked = !!j.low;
+    st.className = 'state ' + (j.low ? 'low' : 'high');
+    st.textContent = j.low
+      ? 'Current: SELFBOOT = LOW  (slave mode)'
+      : 'Current: SELFBOOT = HIGH (normal boot)';
+  }
+
+  function refresh() {
+    if (busy) return;
+    fetch('/api/dsp/selfboot', {cache:'no-store'})
+      .then(function(r){
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        return r.json();
+      })
+      .then(render)
+      .catch(function(e){
+        if (busy) return;
+        st.className = 'state err';
+        st.textContent = 'Failed: ' + e.message;
+      });
+  }
+
+  cb.addEventListener('change', function(){
+    var want = cb.checked;
+    busy = true;
+    cb.disabled = true;
+
+    st.className = 'state ' + (want ? 'low' : 'high');
+    st.textContent = want
+      ? 'Current: SELFBOOT = LOW  (slave mode)'
+      : 'Current: SELFBOOT = HIGH (normal boot)';
+
+    fetch('/api/dsp/selfboot', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({low: want})
+    })
+    .then(function(r){
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return r.json();
+    })
+    .then(function(j){
+      busy = false;
+      cb.disabled = false;
+      if (j.success) {
+        render({available: true, low: (typeof j.low === 'boolean' ? j.low : want)});
+      } else {
+        st.className = 'state err';
+        st.textContent = j.error || 'Failed';
+        setTimeout(refresh, 300);
+      }
+    })
+    .catch(function(e){
+      busy = false;
+      cb.disabled = false;
+      st.className = 'state err';
+      st.textContent = 'Failed: ' + e.message;
+      setTimeout(refresh, 500);
+    });
+  });
+
+  refresh();
+  setInterval(refresh, 3000);
+})();
+</script>
+</body>
+</html>

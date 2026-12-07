@@ -16,7 +16,6 @@
 #include <math.h>
 #include <sys/stat.h>
 #include <dirent.h>
-
 #include "esp_wifi.h"
 
 #include "playback_control.h"
@@ -63,6 +62,10 @@
 
 #ifdef CONFIG_DAC_TAS57XX
 #include "dac_tas57xx.h"
+#endif
+
+#ifdef CONFIG_DSP_BRIDGE_ENABLE
+#include "dsp_bridge.h"
 #endif
 
 /* Sub level-trim (2.1 subwoofer) is a TAS57xx concept: that driver flags one
@@ -268,6 +271,7 @@ static const static_file_t STATIC_FILES[] = {
     // The speed test is part of the Network page now; keep old links working.
     {"/speedtest", "/spiffs/www/network.html", "text/html"},
     {"/logs", "/spiffs/www/logs.html", "text/html"},
+    {"/dsp", "/spiffs/www/dsp.html", "text/html"},
     {"/app.css", "/spiffs/www/app.css", "text/css; charset=utf-8"},
     {"/shell.js", "/spiffs/www/shell.js", "text/javascript; charset=utf-8"},
 };
@@ -1452,6 +1456,11 @@ static esp_err_t system_info_handler(httpd_req_t *req) {
 #else
   cJSON_AddBoolToObject(info, "sub_supported", false);
 #endif
+#ifdef CONFIG_DSP_BRIDGE_ENABLE                                        // ← NEW
+  cJSON_AddBoolToObject(info, "dsp_bridge_supported", true);           // ← NEW
+#else                                                                  // ← NEW
+  cJSON_AddBoolToObject(info, "dsp_bridge_supported", false);          // ← NEW
+#endif                
 #ifdef CONFIG_DAC_TAS58XX
   cJSON_AddBoolToObject(info, "dual_supported", true);
   /* As a USB-PD trigger agreed it or a TAS5825M measures it; 0 if unknown. */
@@ -1488,6 +1497,8 @@ static esp_err_t system_info_handler(httpd_req_t *req) {
 #else
   cJSON_AddBoolToObject(info, "sendspin_supported", false);
 #endif
+
+
 
   cJSON_AddItemToObject(json, "info", info);
   cJSON_AddBoolToObject(json, "success", true);
@@ -1756,7 +1767,72 @@ static esp_err_t sendspin_reset_identity_handler(httpd_req_t *req) {
   return ESP_OK;
 }
 #endif
+#ifdef CONFIG_DSP_BRIDGE_ENABLE
+#include "dsp_bridge.h"   /* если ещё не включён — обычно ставится выше */
 
+/* ===================== DSP Control ===================== */
+
+static esp_err_t dsp_selfboot_get_handler(httpd_req_t *req) {
+  vTaskDelay(pdMS_TO_TICKS(2));  /* дать пину устояться */
+  cJSON *json = cJSON_CreateObject();
+  cJSON_AddBoolToObject(json, "low", dsp_selfboot_is_active());
+#if CONFIG_DSP_BRIDGE_PIN_SELFBOOT >= 0
+  cJSON_AddBoolToObject(json, "available", true);
+#else
+  cJSON_AddBoolToObject(json, "available", false);
+#endif
+  cJSON_AddBoolToObject(json, "success", true);
+  char *json_str = cJSON_Print(json);
+  httpd_resp_set_type(req, "application/json");
+  httpd_resp_send(req, json_str, HTTPD_RESP_USE_STRLEN);
+  free(json_str);
+  cJSON_Delete(json);
+  return ESP_OK;
+}
+
+
+static esp_err_t dsp_selfboot_post_handler(httpd_req_t *req) {
+  char *content = recv_body(req, 128);
+  if (!content) {
+    httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid body");
+    return ESP_FAIL;
+  }
+  cJSON *json = cJSON_Parse(content);
+  free(content);
+  if (!json) {
+    httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid JSON");
+    return ESP_FAIL;
+  }
+
+  cJSON *val = cJSON_GetObjectItem(json, "low");
+  cJSON *response = cJSON_CreateObject();
+
+  if (!val || !cJSON_IsBool(val)) {
+    cJSON_AddBoolToObject(response, "success", false);
+    cJSON_AddStringToObject(response, "error", "Expected {\"low\": bool}");
+  } else {
+    const bool want_low = cJSON_IsTrue(val);
+    esp_err_t err = want_low ? dsp_selfboot_start() : dsp_selfboot_stop();
+    cJSON_AddBoolToObject(response, "success", err == ESP_OK);
+    if (err != ESP_OK) {
+      cJSON_AddStringToObject(response, "error", esp_err_to_name(err));
+    } else {
+      /* Не перечитываем пин — команда уже применена. Возвращаем то,
+         что просили, чтобы UI не «откатывался» из-за задержки GPIO. */
+      cJSON_AddBoolToObject(response, "low", want_low);
+    }
+  }
+  cJSON_Delete(json);
+
+  char *json_str = cJSON_Print(response);
+  httpd_resp_set_type(req, "application/json");
+  httpd_resp_send(req, json_str, HTTPD_RESP_USE_STRLEN);
+  free(json_str);
+  cJSON_Delete(response);
+  return ESP_OK;
+}
+
+#endif /* CONFIG_DSP_BRIDGE_ENABLE */
 /* ================================================================== */
 /*  SPIFFS File Management API                                         */
 /* ================================================================== */
@@ -3507,6 +3583,21 @@ esp_err_t web_server_start(uint16_t port) {
       .method = HTTP_POST,
       .handler = sendspin_reset_identity_handler};
   register_uri(&sendspin_reset_identity_uri);
+#endif
+
+#ifdef CONFIG_DSP_BRIDGE_ENABLE
+  httpd_uri_t uri_dsp_selfboot_get = {
+      .uri = "/api/dsp/selfboot",
+      .method = HTTP_GET,
+      .handler = dsp_selfboot_get_handler,
+  };
+  httpd_uri_t uri_dsp_selfboot_post = {
+      .uri = "/api/dsp/selfboot",
+      .method = HTTP_POST,
+      .handler = dsp_selfboot_post_handler,
+  };
+  register_uri(&uri_dsp_selfboot_get);
+  register_uri(&uri_dsp_selfboot_post);
 #endif
 
   // File management API

@@ -5,30 +5,60 @@
 
 #define TAG "selfboot"
 
-esp_err_t dsp_selfboot_start(void)
-{
 #if CONFIG_DSP_BRIDGE_PIN_SELFBOOT >= 0
+
+static bool s_is_low = false;
+
+static esp_err_t ensure_output(void)
+{
     gpio_config_t cfg = {
         .pin_bit_mask = 1ULL << CONFIG_DSP_BRIDGE_PIN_SELFBOOT,
         .mode = GPIO_MODE_OUTPUT,
+        .pull_up_en = GPIO_PULLUP_DISABLE,
+        .pull_down_en = GPIO_PULLDOWN_DISABLE,
+        .intr_type = GPIO_INTR_DISABLE,
     };
-    gpio_config(&cfg);
-    gpio_set_level(CONFIG_DSP_BRIDGE_PIN_SELFBOOT, 0);
-    ESP_LOGI(TAG, "SELFBOOT=LOW (DSP waits for EEPROM write)");
+    return gpio_config(&cfg);
+}
+
+esp_err_t dsp_selfboot_init(void)
+{
+    esp_err_t r = ensure_output();
+    if (r != ESP_OK) return r;
+    gpio_set_level(CONFIG_DSP_BRIDGE_PIN_SELFBOOT, 1);
+    s_is_low = false;
+    ESP_LOGI(TAG, "init: SELFBOOT=HIGH (GPIO=%d)", CONFIG_DSP_BRIDGE_PIN_SELFBOOT);
     return ESP_OK;
-#else
-    ESP_LOGW(TAG, "SELFBOOT GPIO not configured");
-    return ESP_ERR_NOT_SUPPORTED;
-#endif
+}
+
+esp_err_t dsp_selfboot_start(void)
+{
+    esp_err_t r = ensure_output();
+    if (r != ESP_OK) return r;
+    gpio_set_level(CONFIG_DSP_BRIDGE_PIN_SELFBOOT, 0);
+    s_is_low = true;
+    ESP_LOGW(TAG, "SELFBOOT=LOW");
+    return ESP_OK;
 }
 
 esp_err_t dsp_selfboot_stop(void)
 {
-#if CONFIG_DSP_BRIDGE_PIN_SELFBOOT >= 0
+    esp_err_t r = ensure_output();
+    if (r != ESP_OK) return r;
     gpio_set_level(CONFIG_DSP_BRIDGE_PIN_SELFBOOT, 1);
-    ESP_LOGI(TAG, "SELFBOOT=HIGH");
+    s_is_low = false;
+    ESP_LOGW(TAG, "SELFBOOT=HIGH");
     return ESP_OK;
-#else
-    return ESP_ERR_NOT_SUPPORTED;
-#endif
 }
+
+bool dsp_selfboot_is_active(void)
+{
+    return s_is_low;
+}
+
+#else
+esp_err_t dsp_selfboot_init(void)      { return ESP_ERR_NOT_SUPPORTED; }
+esp_err_t dsp_selfboot_start(void)     { return ESP_ERR_NOT_SUPPORTED; }
+esp_err_t dsp_selfboot_stop(void)      { return ESP_ERR_NOT_SUPPORTED; }
+bool      dsp_selfboot_is_active(void) { return false; }
+#endif

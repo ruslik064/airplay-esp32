@@ -540,6 +540,7 @@ void app_main(void) {
 
 #ifdef CONFIG_DSP_BRIDGE_ENABLE
   dsp_bridge_start();
+  dsp_selfboot_init();
 #endif
 
 #ifdef CONFIG_USB_AUDIO_SINK

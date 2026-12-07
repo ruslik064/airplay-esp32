@@ -17,6 +17,8 @@ void      sigma_tcp_stop(void);
 /* ===== Selfboot mode (запись EEPROM через DSP) ===== */
 esp_err_t dsp_selfboot_start(void);
 esp_err_t dsp_selfboot_stop(void);
+esp_err_t dsp_selfboot_init(void);
+bool      dsp_selfboot_is_active(void);
 
 /* ===== Safeload (в любом режиме после spi_init) ===== */
 esp_err_t adau1467_safeload(uint16_t addr, int nwords, const uint8_t *data);
