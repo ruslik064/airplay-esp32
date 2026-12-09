@@ -17,6 +17,7 @@
 #include <sys/stat.h>
 #include <dirent.h>
 #include "esp_wifi.h"
+#include "dsp_control.h"
 
 #include "playback_control.h"
 #include "settings.h"
@@ -88,7 +89,8 @@
 
 static const char *TAG = "web_server";
 static httpd_handle_t s_server = NULL;
-
+/* Forward declaration — recv_body is defined further down */
+static char *recv_body(httpd_req_t *req, size_t max_len);
 /* ------------------------------------------------------------------ */
 /* Cross-site request guard                                            */
 /* ------------------------------------------------------------------ */
@@ -217,6 +219,138 @@ static void register_uri(httpd_uri_t *uri) {
 }
 
 #define SPIFFS_CHUNK_SIZE 1024
+
+/* ===================== DSP map ===================== */
+
+static esp_err_t dsp_map_get_handler(httpd_req_t *req) {
+    dsp_map_t m = dsp_control_get_map();
+    cJSON *j = cJSON_CreateObject();
+    cJSON *p = cJSON_AddObjectToObject(j, "map");
+
+    #define ADD_MAP(field) do { \
+        const dsp_param_t *_mp = &m.field; \
+        cJSON *o = cJSON_AddObjectToObject(p, #field); \
+        cJSON_AddNumberToObject(o, "addr",      _mp->addr); \
+        cJSON_AddNumberToObject(o, "count",     _mp->count); \
+        cJSON_AddNumberToObject(o, "min",       _mp->min); \
+        cJSON_AddNumberToObject(o, "label_min", _mp->label_min); \
+    } while (0)
+    ADD_MAP(source); ADD_MAP(bass);   ADD_MAP(treble);
+    ADD_MAP(boost);  ADD_MAP(loudness); ADD_MAP(mute);
+    #undef ADD_MAP
+
+    cJSON_AddBoolToObject(j, "success", true);
+    char *s = cJSON_PrintUnformatted(j);
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    httpd_resp_sendstr(req, s);
+    free(s); cJSON_Delete(j);
+    return ESP_OK;
+}
+
+static esp_err_t dsp_map_post_handler(httpd_req_t *req) {
+    char *body = recv_body(req, 2048);
+    if (!body) { httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "No body"); return ESP_FAIL; }
+    cJSON *in = cJSON_Parse(body); free(body);
+    if (!in) { httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Bad JSON"); return ESP_FAIL; }
+
+    dsp_map_t m = dsp_control_get_map();
+    #define READ_MAP(field) do { \
+        cJSON *o = cJSON_GetObjectItem(in, #field); \
+        if (o) { \
+            cJSON *a  = cJSON_GetObjectItem(o, "addr"); \
+            cJSON *c  = cJSON_GetObjectItem(o, "count"); \
+            cJSON *mn = cJSON_GetObjectItem(o, "min"); \
+            cJSON *lm = cJSON_GetObjectItem(o, "label_min"); \
+            if (a  && cJSON_IsNumber(a))  m.field.addr      = (uint16_t)a->valueint; \
+            if (c  && cJSON_IsNumber(c))  m.field.count     = (uint8_t)c->valueint; \
+            if (mn && cJSON_IsNumber(mn)) m.field.min       = (int8_t)mn->valueint; \
+            if (lm && cJSON_IsNumber(lm)) m.field.label_min = (int8_t)lm->valueint; \
+        } \
+    } while (0)
+    READ_MAP(source); READ_MAP(bass);   READ_MAP(treble);
+    READ_MAP(boost);  READ_MAP(loudness); READ_MAP(mute);
+    #undef READ_MAP
+    cJSON_Delete(in);
+
+    esp_err_t r = dsp_control_set_map(&m);
+    cJSON *resp = cJSON_CreateObject();
+    cJSON_AddBoolToObject(resp, "success", r == ESP_OK);
+    if (r != ESP_OK) cJSON_AddStringToObject(resp, "error", esp_err_to_name(r));
+    char *s = cJSON_PrintUnformatted(resp);
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_sendstr(req, s);
+    free(s); cJSON_Delete(resp);
+    return ESP_OK;
+}
+
+static esp_err_t dsp_map_reset_handler(httpd_req_t *req) {
+    dsp_control_reset_map();
+    return dsp_map_get_handler(req);
+}
+
+/* ===================== DSP params ===================== */
+
+static esp_err_t dsp_params_get_handler(httpd_req_t *req) {
+    dsp_values_t v = dsp_control_get_values();
+    dsp_map_t    m = dsp_control_get_map();
+    cJSON *j = cJSON_CreateObject();
+    cJSON *p = cJSON_AddObjectToObject(j, "params");
+
+    #define ADD_VAL(field) do { \
+        const dsp_param_t *_mp = &m.field; \
+        bool _cfg = dsp_param_configured(_mp); \
+        cJSON *o = cJSON_AddObjectToObject(p, #field); \
+        cJSON_AddNumberToObject(o, "value",     _cfg ? dsp_param_dsp_to_label(_mp, v.field) : 0); \
+        cJSON_AddNumberToObject(o, "label_min", _mp->label_min); \
+        cJSON_AddNumberToObject(o, "label_max", dsp_param_label_max(_mp)); \
+        cJSON_AddBoolToObject  (o, "configured", _cfg); \
+        cJSON_AddNumberToObject(o, "dsp_min",   _mp->min); \
+        cJSON_AddNumberToObject(o, "count",     _mp->count); \
+        cJSON_AddNumberToObject(o, "addr",      _mp->addr); \
+    } while (0)
+    ADD_VAL(source); ADD_VAL(bass);   ADD_VAL(treble);
+    ADD_VAL(boost);  ADD_VAL(loudness); ADD_VAL(mute);
+    #undef ADD_VAL
+
+    cJSON_AddBoolToObject(j, "success", true);
+    char *s = cJSON_PrintUnformatted(j);
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    httpd_resp_sendstr(req, s);
+    free(s); cJSON_Delete(j);
+    return ESP_OK;
+}
+
+static esp_err_t dsp_params_post_handler(httpd_req_t *req) {
+    char *body = recv_body(req, 512);
+    if (!body) { httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "No body"); return ESP_FAIL; }
+    cJSON *in = cJSON_Parse(body); free(body);
+    if (!in) { httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Bad JSON"); return ESP_FAIL; }
+
+    dsp_map_t m = dsp_control_get_map();
+    #define SET_VAL(field, setter) do { \
+        cJSON *o = cJSON_GetObjectItem(in, #field); \
+        if (o && cJSON_IsNumber(o)) { \
+            const dsp_param_t *_mp = &m.field; \
+            if (dsp_param_configured(_mp)) { \
+                int32_t label = (int32_t)o->valueint; \
+                if (label >= _mp->label_min && label <= dsp_param_label_max(_mp)) { \
+                    setter(dsp_param_label_to_dsp(_mp, label)); \
+                } \
+            } \
+        } \
+    } while (0)
+    SET_VAL(source,   dsp_control_set_source);
+    SET_VAL(bass,     dsp_control_set_bass);
+    SET_VAL(treble,   dsp_control_set_treble);
+    SET_VAL(boost,    dsp_control_set_boost);
+    SET_VAL(loudness, dsp_control_set_loudness);
+    SET_VAL(mute,     dsp_control_set_mute);
+    #undef SET_VAL
+    cJSON_Delete(in);
+    return dsp_params_get_handler(req);
+}
 
 static esp_err_t serve_spiffs_file(httpd_req_t *req, const char *path,
                                    const char *content_type) {
@@ -3338,7 +3472,7 @@ esp_err_t web_server_start(uint16_t port) {
   // Slots are allocated up front and httpd_register_uri_handler failures are
   // unchecked, so an undercount silently drops whatever registers last, which
   // is log_stream's /ws/logs. Keep these in step with the handlers below.
-  config.max_uri_handlers = 43; // 37 here + /ws/logs, plus 5 spare
+  config.max_uri_handlers = 55; // 37 here + /ws/logs, plus 5 spare
 #ifdef CONFIG_SENDSPIN_ENABLE
   config.max_uri_handlers += 5; // /sendspin + mode get/post + unpair + reset
   // The Sendspin server holds its WebSocket open for as long as the speaker
@@ -3366,6 +3500,12 @@ esp_err_t web_server_start(uint16_t port) {
 #ifdef CONFIG_DAC_TAS57XX
   config.max_uri_handlers += 11; // tuning page + HF1/HF3 get/post/commit/revert
 #endif
+#ifdef CONFIG_DSP_BRIDGE_ENABLE
+  // /api/dsp/selfboot GET+POST, /api/dsp/map GET+POST, /api/dsp/map/reset,
+  // /api/dsp/params GET+POST = 7 handlers + 3 запас
+  config.max_uri_handlers += 10;
+#endif
+
   config.max_resp_headers = 8;
 #ifdef CONFIG_SENDSPIN_OPUS
   /* libopus keeps its CELT scratch on the stack: measured peak is 11.7 KB at
@@ -3598,6 +3738,22 @@ esp_err_t web_server_start(uint16_t port) {
   };
   register_uri(&uri_dsp_selfboot_get);
   register_uri(&uri_dsp_selfboot_post);
+
+
+
+
+httpd_uri_t u_map_get   = {.uri="/api/dsp/map",       .method=HTTP_GET,  .handler=dsp_map_get_handler};
+  httpd_uri_t u_map_post  = {.uri="/api/dsp/map",       .method=HTTP_POST, .handler=dsp_map_post_handler};
+  httpd_uri_t u_map_reset = {.uri="/api/dsp/map/reset", .method=HTTP_POST, .handler=dsp_map_reset_handler};
+  httpd_uri_t u_val_get   = {.uri="/api/dsp/params",    .method=HTTP_GET,  .handler=dsp_params_get_handler};
+  httpd_uri_t u_val_post  = {.uri="/api/dsp/params",    .method=HTTP_POST, .handler=dsp_params_post_handler};
+  register_uri(&u_map_get);  register_uri(&u_map_post);  register_uri(&u_map_reset);
+  register_uri(&u_val_get);  register_uri(&u_val_post);
+
+
+
+
+
 #endif
 
   // File management API

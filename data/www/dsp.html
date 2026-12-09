@@ -14,6 +14,11 @@
                 border-left: 3px solid #3fb950; }
   .state.err  { background: rgba(248,81,73,0.15); color: #f85149;
                 border-left: 3px solid #f85149; }
+  .slider-row { display: flex; align-items: center; gap: 12px; }
+  .slider-row input[type=range] { flex: 1; }
+  .slider-val { min-width: 40px; text-align: right; color: #fff;
+                font-family: ui-monospace, monospace; }
+  .not-cfg { color: #888; font-style: italic; font-weight: normal; }
 </style>
 </head>
 <body>
@@ -21,10 +26,11 @@
 <main class='page'>
 <h1>DSP Control</h1>
 
+<!-- SELFBOOT -->
 <div class='card'>
   <h2>SELFBOOT</h2>
   <div class='form-group'>
-    <label class='row' style='display:flex;align-items:center;gap:12px;cursor:pointer'>
+    <label style='display:flex;align-items:center;gap:12px;cursor:pointer'>
       <input type='checkbox' id='sb-low' style='width:20px;height:20px'>
       <span>Pull SELFBOOT pin to GND (slave mode, for EEPROM write)</span>
     </label>
@@ -32,90 +38,315 @@
   <div class='state' id='sb-state'>Loading…</div>
   <p class='hint'>
     ⚠ Changing SELFBOOT only takes effect on the next <b>DSP reset</b>.
-    After toggling, reset the ADAU (power-cycle, or via SigmaStudio → Reset)
-    for the new state to apply.
+    After toggling, reset the ADAU (power-cycle, or via SigmaStudio → Reset).
   </p>
 </div>
 
+<!-- Input Source -->
+<div class='card'>
+  <h2>Input Source</h2>
+  <select id='source-select'
+          style='width:100%;padding:10px;border-radius:8px;
+                 border:1px solid #444;background:#222;color:#fff;
+                 font-size:14px'>
+    <option>(loading…)</option>
+  </select>
+</div>
+
+<!-- Bass -->
+<div class='card'>
+  <h2>Bass <span id='bass-val' class='not-cfg'></span></h2>
+  <div class='slider-row'>
+    <input type='range' id='bass' step='1' style='width:100%'>
+  </div>
+</div>
+
+<!-- Treble -->
+<div class='card'>
+  <h2>Treble <span id='treble-val' class='not-cfg'></span></h2>
+  <div class='slider-row'>
+    <input type='range' id='treble' step='1' style='width:100%'>
+  </div>
+</div>
+
+<!-- Toggles -->
+<div class='card'>
+  <h2>Toggles</h2>
+  <label style='display:flex;align-items:center;gap:12px;margin-bottom:12px'>
+    <input type='checkbox' id='boost' style='width:20px;height:20px'>
+    <span>Boost <span id='boost-note' class='not-cfg'></span></span>
+  </label>
+  <label style='display:flex;align-items:center;gap:12px;margin-bottom:12px'>
+    <input type='checkbox' id='loudness' style='width:20px;height:20px'>
+    <span>Loudness <span id='loudness-note' class='not-cfg'></span></span>
+  </label>
+  <label style='display:flex;align-items:center;gap:12px'>
+    <input type='checkbox' id='mute' style='width:20px;height:20px'>
+    <span>Mute (DSP) <span id='mute-note' class='not-cfg'></span></span>
+  </label>
+</div>
+
+<!-- Advanced -->
+<details class='card'>
+  <summary style='cursor:pointer;color:#fff;font-weight:bold'>
+    ⚙️ Advanced: parameter map (SigmaStudio addresses)
+  </summary>
+  <p class='hint' style='margin-top:12px;font-size:12px;color:#999;line-height:1.6'>
+    <b>addr</b> — адрес DC-входа (hex или dec, <code>0xFFFF</code> = выключен).<br>
+    <b>count</b> — количество вариантов (<code>0</code> = параметр не активен).<br>
+    <b>min</b> — минимальное значение, отправляемое в DSP.<br>
+    <b>label_min</b> — минимальное значение для UI.<br><br>
+    <b>Bass (5 пресетов, индексы 1..5, шкала -2..+2):</b><br>
+    <code>addr=0x4227, count=5, min=1, label_min=-2</code><br>
+    <b>Source (4 входа 0..3):</b><br>
+    <code>addr=0x422D, count=4, min=0, label_min=0</code>
+  </p>
+  <div id='map-fields'
+       style='display:grid;grid-template-columns:repeat(5,1fr);gap:8px;
+              margin-top:12px'></div>
+  <div style='margin-top:12px;display:flex;gap:8px;flex-wrap:wrap'>
+    <button class='btn btn-primary'   onclick='saveMap()'>Save map</button>
+    <button class='btn btn-secondary' onclick='resetMap()'>Reset</button>
+  </div>
+</details>
+
+<div class='actions' style='margin-top:16px'>
+  <a class='btn btn-secondary' href='/'>← Back</a>
+</div>
 </main>
 
 <script>
 (function(){
-  var cb  = document.getElementById('sb-low');
-  var st  = document.getElementById('sb-state');
-  var busy = false;
+/* ========================================================
+ *  SELFBOOT
+ * ======================================================== */
+var sbCb = document.getElementById('sb-low');
+var sbSt = document.getElementById('sb-state');
+var sbBusy = false;
 
-  function render(j) {
-    if (!j || !j.available) {
-      cb.disabled = true;
-      st.className = 'state err';
-      st.textContent = 'SELFBOOT pin not configured in firmware';
-      return;
-    }
-    cb.disabled = false;
-    cb.checked = !!j.low;
-    st.className = 'state ' + (j.low ? 'low' : 'high');
-    st.textContent = j.low
-      ? 'Current: SELFBOOT = LOW  (slave mode)'
-      : 'Current: SELFBOOT = HIGH (normal boot)';
+function sbRender(j) {
+  if (!j || !j.available) {
+    sbCb.disabled = true;
+    sbSt.className = 'state err';
+    sbSt.textContent = 'SELFBOOT pin not configured in firmware';
+    return;
   }
+  sbCb.disabled = false;
+  sbCb.checked = !!j.low;
+  sbSt.className = 'state ' + (j.low ? 'low' : 'high');
+  sbSt.textContent = j.low
+    ? 'Current: SELFBOOT = LOW  (slave mode)'
+    : 'Current: SELFBOOT = HIGH (normal boot)';
+}
 
-  function refresh() {
-    if (busy) return;
-    fetch('/api/dsp/selfboot', {cache:'no-store'})
-      .then(function(r){
-        if (!r.ok) throw new Error('HTTP ' + r.status);
-        return r.json();
-      })
-      .then(render)
-      .catch(function(e){
-        if (busy) return;
-        st.className = 'state err';
-        st.textContent = 'Failed: ' + e.message;
-      });
-  }
-
-  cb.addEventListener('change', function(){
-    var want = cb.checked;
-    busy = true;
-    cb.disabled = true;
-
-    st.className = 'state ' + (want ? 'low' : 'high');
-    st.textContent = want
-      ? 'Current: SELFBOOT = LOW  (slave mode)'
-      : 'Current: SELFBOOT = HIGH (normal boot)';
-
-    fetch('/api/dsp/selfboot', {
-      method: 'POST',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({low: want})
-    })
-    .then(function(r){
-      if (!r.ok) throw new Error('HTTP ' + r.status);
-      return r.json();
-    })
-    .then(function(j){
-      busy = false;
-      cb.disabled = false;
-      if (j.success) {
-        render({available: true, low: (typeof j.low === 'boolean' ? j.low : want)});
-      } else {
-        st.className = 'state err';
-        st.textContent = j.error || 'Failed';
-        setTimeout(refresh, 300);
-      }
-    })
+function sbRefresh() {
+  if (sbBusy) return;
+  fetch('/api/dsp/selfboot', {cache:'no-store'})
+    .then(function(r){ if(!r.ok) throw new Error('HTTP '+r.status); return r.json(); })
+    .then(sbRender)
     .catch(function(e){
-      busy = false;
-      cb.disabled = false;
-      st.className = 'state err';
-      st.textContent = 'Failed: ' + e.message;
-      setTimeout(refresh, 500);
+      if (sbBusy) return;
+      sbSt.className = 'state err';
+      sbSt.textContent = 'Failed: ' + e.message;
+    });
+}
+
+sbCb.addEventListener('change', function(){
+  var want = sbCb.checked;
+  sbBusy = true;
+  sbCb.disabled = true;
+  sbSt.className = 'state ' + (want ? 'low' : 'high');
+  sbSt.textContent = want
+    ? 'Current: SELFBOOT = LOW  (slave mode)'
+    : 'Current: SELFBOOT = HIGH (normal boot)';
+
+  fetch('/api/dsp/selfboot', {
+    method: 'POST',
+    headers: {'Content-Type':'application/json'},
+    body: JSON.stringify({low: want})
+  })
+  .then(function(r){ if(!r.ok) throw new Error('HTTP '+r.status); return r.json(); })
+  .then(function(j){
+    sbBusy = false;
+    sbCb.disabled = false;
+    if (j.success) {
+      sbRender({available:true, low: (typeof j.low === 'boolean' ? j.low : want)});
+    } else {
+      sbSt.className = 'state err';
+      sbSt.textContent = j.error || 'Failed';
+      setTimeout(sbRefresh, 300);
+    }
+  })
+  .catch(function(e){
+    sbBusy = false;
+    sbCb.disabled = false;
+    sbSt.className = 'state err';
+    sbSt.textContent = 'Failed: ' + e.message;
+    setTimeout(sbRefresh, 500);
+  });
+});
+
+/* ========================================================
+ *  DSP PARAMS
+ * ======================================================== */
+function dspGet(u) { return fetch(u,{cache:'no-store'}).then(function(r){ return r.json(); }); }
+function dspPost(u,o) {
+  return fetch(u, {method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body: JSON.stringify(o)
+  }).then(function(r){ return r.json(); });
+}
+
+function fmtLabel(v) { return (v > 0 ? '+' : '') + v; }
+
+function setSliderUI(sliderId, labelId, p) {
+  var sl = document.getElementById(sliderId);
+  var lbl = document.getElementById(labelId);
+  if (!sl || !lbl) return;
+  if (!p.configured) {
+    sl.disabled = true;
+    sl.value = 0;
+    lbl.className = 'not-cfg';
+    lbl.textContent = '(not configured)';
+    return;
+  }
+  sl.disabled = false;
+  sl.min = p.label_min;
+  sl.max = p.label_max;
+  sl.value = p.value;
+  lbl.className = '';
+  lbl.textContent = '(' + fmtLabel(p.value) + ')';
+}
+
+function setCheckboxUI(cbId, noteId, p) {
+  var cb = document.getElementById(cbId);
+  var note = document.getElementById(noteId);
+  if (!cb) return;
+  if (!p.configured) {
+    cb.disabled = true;
+    cb.checked = false;
+    if (note) { note.className = 'not-cfg'; note.textContent = '(not configured)'; }
+    return;
+  }
+  cb.disabled = false;
+  cb.checked = (p.value !== 0);
+  if (note) { note.className = ''; note.textContent = ''; }
+}
+
+function loadParams() {
+  dspGet('/api/dsp/params').then(function(r){
+    var p = r.params;
+
+    // Source dropdown
+    var sel = document.getElementById('source-select');
+    if (p.source.configured) {
+      var cur = p.source.value;
+      sel.innerHTML = '';
+      for (var i = p.source.label_min; i <= p.source.label_max; i++) {
+        var opt = document.createElement('option');
+        opt.value = i;
+        opt.text = 'Input ' + i;
+        if (i === cur) opt.selected = true;
+        sel.appendChild(opt);
+      }
+      sel.disabled = false;
+    } else {
+      sel.innerHTML = '<option>(not configured)</option>';
+      sel.disabled = true;
+    }
+
+    setSliderUI('bass',   'bass-val',   p.bass);
+    setSliderUI('treble', 'treble-val', p.treble);
+    setCheckboxUI('boost',    'boost-note',    p.boost);
+    setCheckboxUI('loudness', 'loudness-note', p.loudness);
+    setCheckboxUI('mute',     'mute-note',     p.mute);
+  }).catch(function(e){ console.error(e); });
+}
+
+document.getElementById('source-select').addEventListener('change', function(e){
+  dspPost('/api/dsp/params', {source: +e.target.value}).then(loadParams);
+});
+
+['bass','treble'].forEach(function(id){
+  var el = document.getElementById(id);
+  el.addEventListener('input', function(e){
+    document.getElementById(id + '-val').textContent =
+      '(' + fmtLabel(+e.target.value) + ')';
+  });
+  el.addEventListener('change', function(e){
+    dspPost('/api/dsp/params', {[id]: +e.target.value}).then(loadParams);
+  });
+});
+
+['boost','loudness','mute'].forEach(function(id){
+  document.getElementById(id).addEventListener('change', function(e){
+    dspPost('/api/dsp/params', {[id]: e.target.checked ? 1 : 0}).then(loadParams);
+  });
+});
+
+/* ========================================================
+ *  ADVANCED MAP
+ * ======================================================== */
+var MAP_FIELDS = ['source','bass','treble','boost','loudness','mute'];
+var MAP_KEYS   = ['addr','count','min','label_min'];
+
+function renderMap(r) {
+  var box = document.getElementById('map-fields');
+  box.innerHTML = '';
+  MAP_FIELDS.forEach(function(f){
+    var p = r.map[f];
+    MAP_KEYS.forEach(function(k){
+      var wrap = document.createElement('label');
+      wrap.style.cssText = 'font-size:11px;color:#888;display:flex;flex-direction:column';
+      wrap.textContent = f + '.' + k;
+      var inp = document.createElement('input');
+      inp.type = 'text';
+      inp.id = 'm_' + f + '_' + k;
+      inp.style.cssText =
+        'padding:6px;border-radius:6px;border:1px solid #444;' +
+        'background:#222;color:#fff;font:12px monospace;min-width:0';
+      inp.value = (k === 'addr')
+        ? ('0x' + (p.addr === 0xFFFF ? 'FFFF' : p.addr.toString(16).toUpperCase()))
+        : p[k];
+      wrap.appendChild(inp);
+      box.appendChild(wrap);
     });
   });
+}
 
-  refresh();
-  setInterval(refresh, 3000);
+function loadMap() {
+  dspGet('/api/dsp/map').then(renderMap).catch(function(e){ console.error(e); });
+}
+
+function saveMap() {
+  var obj = {};
+  MAP_FIELDS.forEach(function(f){
+    obj[f] = {};
+    MAP_KEYS.forEach(function(k){
+      var s = document.getElementById('m_' + f + '_' + k).value.trim();
+      var v = (s.indexOf('0x') === 0 || s.indexOf('0X') === 0)
+        ? parseInt(s, 16) : parseInt(s, 10);
+      if (isNaN(v)) v = (k === 'addr') ? 0xFFFF : 0;
+      obj[f][k] = v;
+    });
+  });
+  dspPost('/api/dsp/map', obj).then(function(){ loadParams(); loadMap(); });
+}
+
+function resetMap() {
+  if (!confirm('Reset parameter map? All params become unconfigured.')) return;
+  dspPost('/api/dsp/map/reset', {}).then(function(){ loadParams(); loadMap(); });
+}
+
+/* ========================================================
+ *  INIT
+ * ======================================================== */
+sbRefresh();
+setInterval(sbRefresh, 3000);
+
+loadParams();
+loadMap();
+setInterval(loadParams, 3000);
 })();
 </script>
 </body>

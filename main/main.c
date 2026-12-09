@@ -53,6 +53,7 @@
 
 #ifdef CONFIG_DSP_BRIDGE_ENABLE
 #include "dsp_bridge.h"
+#include "dsp_control.h"
 #endif
 
 #include "iot_board.h"
@@ -533,15 +534,19 @@ void app_main(void) {
     ESP_LOGI(TAG, "Sendspin disabled in settings");
   }
 #endif
+
+#ifdef CONFIG_DSP_BRIDGE_ENABLE
+  dsp_bridge_start();
+  dsp_selfboot_init();
+  dsp_control_init();
+#endif
+
   web_server_start(80);
   task_create_spiram(network_monitor_task, "net_mon", 4096, NULL, 5, NULL,
                      NULL);
   log_dram("web server");
 
-#ifdef CONFIG_DSP_BRIDGE_ENABLE
-  dsp_bridge_start();
-  dsp_selfboot_init();
-#endif
+
 
 #ifdef CONFIG_USB_AUDIO_SINK
   {
