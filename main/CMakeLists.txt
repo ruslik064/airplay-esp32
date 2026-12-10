@@ -139,6 +139,7 @@ set( DEPS
     dsp_bridge
     dsp_control
     ir_remote
+    reflex_uart
 )
 
 # Bluetooth component only needed when A2DP is enabled

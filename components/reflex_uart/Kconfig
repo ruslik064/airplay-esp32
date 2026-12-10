@@ -1,0 +1,42 @@
+menu "Reflex UART Interface"
+
+config REFLEX_UART_ENABLE
+    bool "Enable Reflex UART interface"
+    default n
+    help
+        Enables UART bridge to Reflex 3.0 audio streamer. Used for
+        volume control, mute, transport commands, and reading stream
+        state (frequency, resolution, name).
+
+config REFLEX_UART_PORT
+    int "UART port (1 or 2)"
+    default 2
+
+config REFLEX_UART_TX_GPIO
+    int "UART TX GPIO"
+    default 17
+    help
+        Free on ESP32-S3 DevKit with default pin layout: 17. Do not use
+        pins already assigned to IR (16), I2C display (8, 9), I2S
+        (11,12,13,14), or SPI (4,5,6,7).
+
+config REFLEX_UART_RX_GPIO
+    int "UART RX GPIO"
+    default 18
+
+config REFLEX_UART_BAUD
+    int "UART baud rate"
+    default 115200
+
+config REFLEX_UART_POLL_INTERVAL_MS
+    int "State poll interval (ms)"
+    default 1000
+    help
+        How often to query AUDIO+FREQ?/RES?/NAME? when no commands
+        are pending.
+
+config REFLEX_UART_CMD_TIMEOUT_MS
+    int "Command response timeout (ms)"
+    default 2000
+
+endmenu

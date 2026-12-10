@@ -21,7 +21,7 @@
 #include "log_stream.h"
 #include "wifi.h"
 #include "spiffs_storage.h"
-#include "ir_remote.h"
+//#include "ir_remote.h"
 
 #ifdef CONFIG_BT_A2DP_ENABLE
 #include "a2dp_sink.h"
@@ -59,6 +59,10 @@
 
 #ifdef CONFIG_IR_REMOTE_ENABLE
 #include "ir_remote.h"
+#endif
+
+#ifdef CONFIG_REFLEX_UART_ENABLE
+#include "reflex_uart.h"
 #endif
 
 #include "iot_board.h"
@@ -589,6 +593,10 @@ void app_main(void) {
 
 #ifdef CONFIG_IR_REMOTE_ENABLE
   ir_remote_init(on_ir_code);
+#endif
+
+#ifdef CONFIG_REFLEX_UART_ENABLE
+  reflex_uart_init();
 #endif
 
   web_server_start(80);
