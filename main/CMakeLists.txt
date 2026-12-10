@@ -138,6 +138,7 @@ set( DEPS
     spiffs_storage
     dsp_bridge
     dsp_control
+    ir_remote
 )
 
 # Bluetooth component only needed when A2DP is enabled

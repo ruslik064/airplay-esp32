@@ -21,6 +21,7 @@
 #include "log_stream.h"
 #include "wifi.h"
 #include "spiffs_storage.h"
+#include "ir_remote.h"
 
 #ifdef CONFIG_BT_A2DP_ENABLE
 #include "a2dp_sink.h"
@@ -54,6 +55,10 @@
 #ifdef CONFIG_DSP_BRIDGE_ENABLE
 #include "dsp_bridge.h"
 #include "dsp_control.h"
+#endif
+
+#ifdef CONFIG_IR_REMOTE_ENABLE
+#include "ir_remote.h"
 #endif
 
 #include "iot_board.h"
@@ -366,6 +371,47 @@ static void on_playback_event(playback_source_t source, playback_event_t event,
 }
 #endif
 
+#ifdef CONFIG_IR_REMOTE_ENABLE
+static void on_ir_code(uint32_t code, bool is_repeat)
+{
+    ESP_LOGI("ir", "code=0x%08lX (repeat=%d)", (unsigned long)code, is_repeat);
+
+    if (is_repeat) {
+        /* При удержании обрабатываем только громкость / регулировки */
+        switch (code) {
+        case IR_CODE_CH_PLUS:
+            /* громкость + */
+            break;
+        case IR_CODE_CH_MINUS:
+            /* громкость - */
+            break;
+        default:
+            break;
+        }
+        return;
+    }
+
+    switch (code) {
+    case IR_CODE_BASS: {
+        /* цикл по bass */
+        break;
+    }
+    case IR_CODE_MUTE: {
+        dsp_values_t v = dsp_control_get_values();
+        dsp_control_set_mute(v.mute ? 0 : 1);
+        break;
+    }
+    case IR_CODE_PLAY_PAUSE: {
+        /* playback_control_toggle_play_pause(); */
+        break;
+    }
+    default:
+        break;
+    }
+}
+
+#endif
+
 void app_main(void) {
   ESP_LOGW(TAG, "Boot: reset reason %d", (int)esp_reset_reason());
 
@@ -539,6 +585,10 @@ void app_main(void) {
   dsp_bridge_start();
   dsp_selfboot_init();
   dsp_control_init();
+#endif
+
+#ifdef CONFIG_IR_REMOTE_ENABLE
+  ir_remote_init(on_ir_code);
 #endif
 
   web_server_start(80);

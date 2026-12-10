@@ -1,0 +1,11 @@
+menu "IR Remote"
+
+config IR_REMOTE_ENABLE
+    bool "Enable IR remote receiver"
+    default y
+
+config IR_REMOTE_GPIO
+    int "IR receiver GPIO"
+    default 16
+
+endmenu
