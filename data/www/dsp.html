@@ -108,6 +108,7 @@
     <button class='btn btn-primary'   onclick='saveMap()'>Save map</button>
     <button class='btn btn-secondary' onclick='resetMap()'>Reset</button>
   </div>
+  <div id='map-msg' style='margin-top:8px;font-size:13px'></div>  <!-- ← NEW -->
 </details>
 
 <div class='actions' style='margin-top:16px'>
@@ -330,7 +331,22 @@ function saveMap() {
       obj[f][k] = v;
     });
   });
-  dspPost('/api/dsp/map', obj).then(function(){ loadParams(); loadMap(); });
+  var msg = document.getElementById('map-msg');
+  if (msg) { msg.textContent = 'Saving...'; msg.style.color = '#888'; }
+
+  dspPost('/api/dsp/map', obj)
+    .then(function(r){
+      if (r.success) {
+        if (msg) { msg.textContent = '✓ Saved'; msg.style.color = '#3fb950'; }
+        loadParams();
+        loadMap();
+      } else {
+        if (msg) { msg.textContent = '✗ ' + (r.error || 'Failed'); msg.style.color = '#f85149'; }
+      }
+    })
+    .catch(function(e){
+      if (msg) { msg.textContent = '✗ ' + e.message; msg.style.color = '#f85149'; }
+    });
 }
 
 function resetMap() {
@@ -347,6 +363,8 @@ setInterval(sbRefresh, 3000);
 loadParams();
 loadMap();
 setInterval(loadParams, 3000);
+window.saveMap  = saveMap;    // ← ADD
+window.resetMap = resetMap;   // ← ADD
 })();
 </script>
 </body>

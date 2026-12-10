@@ -50,14 +50,16 @@ static void nvs_save_blob(const char *key, const void *in, size_t sz) {
 static esp_err_t write_param(const dsp_param_t *p, int32_t value) {
     if (!dsp_param_configured(p)) return ESP_ERR_NOT_SUPPORTED;
     uint8_t buf[4] = {
-        (uint8_t)(value >> 24),
-        (uint8_t)(value >> 16),
-        (uint8_t)(value >> 8),
-        (uint8_t)(value),
+        (uint8_t)(value >> 24), (uint8_t)(value >> 16),
+        (uint8_t)(value >> 8),  (uint8_t)(value),
     };
-    esp_err_t r = adau1467_safeload(p->addr, 1, buf);
-    if (r != ESP_OK) {
-        ESP_LOGE(TAG, "safeload 0x%04X=%ld failed: %s",
+    /* DC Input не поддерживает Safeload — пишем напрямую, как SigmaStudio. */
+    esp_err_t r = adau1467_write(p->addr, 4, buf);
+    if (r == ESP_OK) {
+        ESP_LOGI(TAG, "write 0x%04X = %ld (0x%08lX)  OK",
+                 p->addr, (long)value, (unsigned long)value);
+    } else {
+        ESP_LOGE(TAG, "write 0x%04X = %ld  FAILED: %s",
                  p->addr, (long)value, esp_err_to_name(r));
     }
     return r;

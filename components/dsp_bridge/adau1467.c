@@ -180,6 +180,15 @@ esp_err_t adau1467_safeload(uint16_t addr, int nwords, const uint8_t *data)
 
     uint8_t n[4] = {0, 0, 0, (uint8_t)nwords};
     r = adau1467_write(SL_BASE + 6 + page, 4, n);
+    if (r != ESP_OK) goto out;
+
+    /* ВАЖНО: вернуть DSP в page 0. Иначе SigmaStudio через мост,
+       которая считает, что DSP в page 0, читает из page 1 → мусор. */
+    if (page != 0) {
+        uint8_t pg0[2] = {0, 0};
+        adau1467_write(0xF899, 2, pg0);
+    }
+
 
 out:
     xSemaphoreGive(s_op_lock);
