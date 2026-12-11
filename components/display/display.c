@@ -17,6 +17,16 @@
 
 static const char *TAG = "display";
 
+static display_screen_t    s_screen = DISPLAY_SCREEN_MAIN;
+static display_overlay_t   s_overlay = DISPLAY_OVL_NONE;
+static uint32_t            s_overlay_until_ms = 0;
+
+static display_main_data_t s_main_data;
+static display_tone_data_t s_tone_data;
+static display_menu_data_t s_menu_data;
+
+static portMUX_TYPE s_ui_mux = portMUX_INITIALIZER_UNLOCKED;
+
 // ============================================================================
 // Display state (protected by copy-on-event, read by render task)
 // ============================================================================
@@ -279,97 +289,301 @@ static void send_dirty_rows(void) {
   s_shadow_valid = true;
 }
 
-static void display_render(void) {
-  display_snapshot_t snap;
 
+
+// ============================================================================
+// API: управление экранами и данными
+// ============================================================================
+
+static uint32_t now_ms(void) {
+  return (uint32_t)(esp_timer_get_time() / 1000);
+}
+
+void display_show_screen(display_screen_t screen) {
+  taskENTER_CRITICAL(&s_ui_mux);
+  s_screen = screen;
+  s_overlay = DISPLAY_OVL_NONE;
+  taskEXIT_CRITICAL(&s_ui_mux);
   taskENTER_CRITICAL(&s_display_mux);
-  memcpy(snap.title, s_display.title, sizeof(snap.title));
-  memcpy(snap.artist, s_display.artist, sizeof(snap.artist));
-  memcpy(snap.album, s_display.album, sizeof(snap.album));
-  snap.duration_secs = s_display.duration_secs;
-  snap.position_secs = estimated_position_locked();
-  snap.state = s_display.state;
+  s_display.dirty = true;
   taskEXIT_CRITICAL(&s_display_mux);
+}
 
-  u8g2_ClearBuffer(&s_u8g2);
-  s_scroll.active = false;
-  scroll_tick();
+void display_set_main(const display_main_data_t *data) {
+  if (!data) return;
+  taskENTER_CRITICAL(&s_ui_mux);
+  s_main_data = *data;
+  taskEXIT_CRITICAL(&s_ui_mux);
+}
 
-  switch (snap.state) {
-  case DISPLAY_STATE_STANDBY:
-    u8g2_SetFont(&s_u8g2, u8g2_font_7x14_tf);
+void display_set_tone(const display_tone_data_t *data) {
+  if (!data) return;
+  taskENTER_CRITICAL(&s_ui_mux);
+  s_tone_data = *data;
+  taskEXIT_CRITICAL(&s_ui_mux);
+}
+
+void display_set_menu(const display_menu_data_t *data) {
+  if (!data) return;
+  taskENTER_CRITICAL(&s_ui_mux);
+  s_menu_data = *data;
+  taskEXIT_CRITICAL(&s_ui_mux);
+}
+
+void display_show_overlay(display_overlay_t overlay) {
+  uint32_t until = now_ms() + 2000;       // ← сначала вычисляем
+  taskENTER_CRITICAL(&s_ui_mux);
+  s_overlay = overlay;
+  s_overlay_until_ms = until;
+  taskEXIT_CRITICAL(&s_ui_mux);
+  taskEXIT_CRITICAL(&s_ui_mux);
+  taskENTER_CRITICAL(&s_display_mux);
+  s_display.dirty = true;
+  taskEXIT_CRITICAL(&s_display_mux);
+}
+
+// ============================================================================
+// Рендеры экранов
+// ============================================================================
+
+static void render_airplay_metadata(const display_snapshot_t *snap)
+{
+  bool paused = (snap->state == DISPLAY_STATE_PAUSED);
+  int disp_w = u8g2_GetDisplayWidth(&s_u8g2);
+  int top_max_w = paused ? disp_w - PAUSE_INDICATOR_W : disp_w;
+
 #if defined(CONFIG_DISPLAY_HEIGHT_32)
-    u8g2_DrawUTF8(&s_u8g2, 0, 20, "AirPlay Ready");
+  char line[METADATA_STRING_MAX * 2 + 4];
+  const char *title = snap->title[0] ? snap->title : "---";
+  const char *artist = snap->artist[0] ? snap->artist : "";
+  if (artist[0]) snprintf(line, sizeof(line), "%s - %s", title, artist);
+  else           snprintf(line, sizeof(line), "%s", title);
+
+  u8g2_SetFont(&s_u8g2, u8g2_font_6x13_tf);
+  draw_scrolling_line(&s_u8g2, 0, 13, line, top_max_w);
+
+  u8g2_SetFont(&s_u8g2, u8g2_font_5x8_tf);
+  draw_progress(&s_u8g2, 30, snap->position_secs, snap->duration_secs);
 #else
-    u8g2_DrawUTF8(&s_u8g2, 0, 32, "AirPlay Ready");
+  u8g2_SetFont(&s_u8g2, u8g2_font_7x14B_tf);
+  draw_scrolling_line(&s_u8g2, 0, 13,
+                      snap->title[0] ? snap->title : "---", top_max_w);
+
+  u8g2_SetFont(&s_u8g2, u8g2_font_6x13_tf);
+  draw_scrolling_line(&s_u8g2, 1, 28,
+                      snap->artist[0] ? snap->artist : "", disp_w);
+
+  draw_scrolling_line(&s_u8g2, 2, 42,
+                      snap->album[0] ? snap->album : "", disp_w);
+
+  u8g2_SetFont(&s_u8g2, u8g2_font_5x8_tf);
+  draw_progress(&s_u8g2, 62, snap->position_secs, snap->duration_secs);
 #endif
-    break;
 
-  case DISPLAY_STATE_CONNECTED:
-    u8g2_SetFont(&s_u8g2, u8g2_font_7x14_tf);
-#if defined(CONFIG_DISPLAY_HEIGHT_32)
-    u8g2_DrawUTF8(&s_u8g2, 0, 20, "Connected");
-#else
-    u8g2_DrawUTF8(&s_u8g2, 0, 32, "Connected");
-#endif
-    break;
+  if (paused) {
+    u8g2_SetFont(&s_u8g2, u8g2_font_5x8_tf);
+    const char *p = "||";
+    int w = u8g2_GetUTF8Width(&s_u8g2, p);
+    u8g2_DrawUTF8(&s_u8g2, disp_w - w, 8, p);
+  }
+}
 
-  case DISPLAY_STATE_PLAYING:
-  case DISPLAY_STATE_PAUSED: {
-    bool paused = (snap.state == DISPLAY_STATE_PAUSED);
-    int disp_w = u8g2_GetDisplayWidth(&s_u8g2);
-    int top_max_w = paused ? disp_w - PAUSE_INDICATOR_W : disp_w;
+static void render_main(void)
+{
+  display_main_data_t d;
+  taskENTER_CRITICAL(&s_ui_mux);
+  d = s_main_data;
+  taskEXIT_CRITICAL(&s_ui_mux);
 
-#if defined(CONFIG_DISPLAY_HEIGHT_32)
-    // Compact 2-line layout: "Title - Artist" (scrolling) + progress bar
-    char line[METADATA_STRING_MAX * 2 + 4];
-    const char *title = snap.title[0] ? snap.title : "---";
-    const char *artist = snap.artist[0] ? snap.artist : "";
-    if (artist[0]) {
-      snprintf(line, sizeof(line), "%s - %s", title, artist);
-    } else {
-      snprintf(line, sizeof(line), "%s", title);
+  u8g2_SetFont(&s_u8g2, u8g2_font_7x14B_tf);
+  u8g2_DrawUTF8(&s_u8g2, 0, 12, d.source_name[0] ? d.source_name : "MUSIC");
+
+  u8g2_SetFont(&s_u8g2, u8g2_font_5x8_tf);
+  u8g2_DrawUTF8(&s_u8g2, 100, 10, d.wifi_connected ? "WiFi" : "----");
+  if (d.mute) u8g2_DrawUTF8(&s_u8g2, 92, 20, "MUTE");
+
+  u8g2_SetFont(&s_u8g2, u8g2_font_7x14_tf);
+  char line[32];
+  snprintf(line, sizeof(line), "%s Hz", d.freq[0] ? d.freq : "---");
+  u8g2_DrawUTF8(&s_u8g2, 0, 32, line);
+  snprintf(line, sizeof(line), "%s Bit", d.res[0] ? d.res : "--");
+  u8g2_DrawUTF8(&s_u8g2, 0, 47, line);
+
+  u8g2_SetFont(&s_u8g2, u8g2_font_4x6_tf);
+  u8g2_DrawUTF8(&s_u8g2, 0, 63, "MENU TONE INFO");
+}
+
+static void render_tone(void)
+{
+  display_tone_data_t d;
+  taskENTER_CRITICAL(&s_ui_mux);
+  d = s_tone_data;
+  taskEXIT_CRITICAL(&s_ui_mux);
+
+  u8g2_SetFont(&s_u8g2, u8g2_font_6x13B_tf);
+  u8g2_DrawUTF8(&s_u8g2, 0, 11, "TONE");
+
+  u8g2_SetFont(&s_u8g2, u8g2_font_6x13_tf);
+  int y = 24;
+  char v[8];
+
+  u8g2_DrawUTF8(&s_u8g2, d.field == 0 ? 2 : 0, y, d.field == 0 ? ">BASS" : " BASS");
+  if (d.bass_min != 0 || d.bass_max != 0) {
+    snprintf(v, sizeof(v), "%+d", d.bass);
+    u8g2_DrawUTF8(&s_u8g2, 105, y, v);
+  } else {
+    u8g2_DrawUTF8(&s_u8g2, 100, y, "---");
+  }
+  y += 10;
+
+  u8g2_DrawUTF8(&s_u8g2, d.field == 1 ? 2 : 0, y, d.field == 1 ? ">TREB" : " TREB");
+  if (d.treble_min != 0 || d.treble_max != 0) {
+    snprintf(v, sizeof(v), "%+d", d.treble);
+    u8g2_DrawUTF8(&s_u8g2, 105, y, v);
+  } else {
+    u8g2_DrawUTF8(&s_u8g2, 100, y, "---");
+  }
+  y += 10;
+
+  u8g2_DrawUTF8(&s_u8g2, d.field == 2 ? 2 : 0, y, d.field == 2 ? ">BOOST" : " BOOST");
+  u8g2_DrawUTF8(&s_u8g2, 100, y, d.boost_cfg ? (d.boost ? "ON" : "OFF") : "---");
+  y += 10;
+
+  u8g2_DrawUTF8(&s_u8g2, d.field == 3 ? 2 : 0, y, d.field == 3 ? ">LOUD" : " LOUD");
+  u8g2_DrawUTF8(&s_u8g2, 100, y, d.loudness_cfg ? (d.loudness ? "ON" : "OFF") : "---");
+}
+
+static void render_menu(void)
+{
+  display_menu_data_t d;
+  taskENTER_CRITICAL(&s_ui_mux);
+  d = s_menu_data;
+  taskEXIT_CRITICAL(&s_ui_mux);
+
+  u8g2_SetFont(&s_u8g2, u8g2_font_6x13B_tf);
+  u8g2_DrawUTF8(&s_u8g2, 0, 11, "MENU");
+
+  u8g2_SetFont(&s_u8g2, u8g2_font_6x13_tf);
+  uint8_t start = 0;
+  if (d.cursor >= 4) start = d.cursor - 3;
+  uint8_t end = start + 4;
+  if (end > d.count) end = d.count;
+
+  int y = 22;
+  for (uint8_t i = start; i < end; i++) {
+    bool sel = (i == d.cursor);
+    if (sel) u8g2_DrawUTF8(&s_u8g2, 0, y, ">");
+    u8g2_DrawUTF8(&s_u8g2, 8, y, d.items[i] ? d.items[i] : "?");
+    y += 11;
+  }
+}
+
+static void render_info(void)
+{
+  display_main_data_t d;
+  taskENTER_CRITICAL(&s_ui_mux);
+  d = s_main_data;
+  taskEXIT_CRITICAL(&s_ui_mux);
+
+  u8g2_SetFont(&s_u8g2, u8g2_font_6x13B_tf);
+  u8g2_DrawUTF8(&s_u8g2, 0, 11, "INFO");
+
+  u8g2_SetFont(&s_u8g2, u8g2_font_6x13_tf);
+  char line[40];
+  snprintf(line, sizeof(line), "WiFi: %s", d.wifi_connected ? "OK" : "DOWN");
+  u8g2_DrawUTF8(&s_u8g2, 0, 26, line);
+  snprintf(line, sizeof(line), "IP: %s", d.ip[0] ? d.ip : "---");
+  u8g2_DrawUTF8(&s_u8g2, 0, 40, line);
+  u8g2_DrawUTF8(&s_u8g2, 0, 54, "LEFT: back");
+}
+
+static void render_overlay(void)
+{
+  display_overlay_t ov;
+  taskENTER_CRITICAL(&s_ui_mux);
+  ov = s_overlay;
+  taskEXIT_CRITICAL(&s_ui_mux);
+
+  const char *text = "";
+  switch (ov) {
+  case DISPLAY_OVL_VOL_PLUS:  text = "VOL +"; break;
+  case DISPLAY_OVL_VOL_MINUS: text = "VOL -"; break;
+  case DISPLAY_OVL_MUTE_ON:   text = "MUTE";  break;
+  case DISPLAY_OVL_MUTE_OFF:  text = "UNMUTE"; break;
+  default: return;
+  }
+
+  u8g2_SetDrawColor(&s_u8g2, 0);
+  u8g2_DrawBox(&s_u8g2, 20, 20, 88, 22);
+  u8g2_SetDrawColor(&s_u8g2, 1);
+  u8g2_DrawFrame(&s_u8g2, 20, 20, 88, 22);
+
+  u8g2_SetFont(&s_u8g2, u8g2_font_7x14B_tf);
+  int w = u8g2_GetUTF8Width(&s_u8g2, text);
+  u8g2_DrawUTF8(&s_u8g2, (128 - w) / 2, 36, text);
+}
+
+static void display_render(void)
+{
+    display_snapshot_t snap;
+    display_screen_t screen;
+    display_overlay_t overlay;
+
+    taskENTER_CRITICAL(&s_display_mux);
+    memcpy(snap.title, s_display.title, sizeof(snap.title));
+    memcpy(snap.artist, s_display.artist, sizeof(snap.artist));
+    memcpy(snap.album, s_display.album, sizeof(snap.album));
+    snap.duration_secs = s_display.duration_secs;
+    snap.position_secs = estimated_position_locked();
+    snap.state = s_display.state;
+    taskEXIT_CRITICAL(&s_display_mux);
+
+    uint32_t now = now_ms();                  // ← снаружи
+taskENTER_CRITICAL(&s_ui_mux);
+screen = s_screen;
+overlay = s_overlay;
+if (overlay != DISPLAY_OVL_NONE && now > s_overlay_until_ms) {
+    overlay = DISPLAY_OVL_NONE;
+    s_overlay = DISPLAY_OVL_NONE;
+}
+taskEXIT_CRITICAL(&s_ui_mux);
+
+    u8g2_ClearBuffer(&s_u8g2);
+    s_scroll.active = false;
+    scroll_tick();
+
+    switch (screen) {
+    case DISPLAY_SCREEN_MAIN:
+        if (snap.state == DISPLAY_STATE_PLAYING || snap.state == DISPLAY_STATE_PAUSED) {
+            render_airplay_metadata(&snap);
+        } else if (snap.state == DISPLAY_STATE_STANDBY ||
+                   snap.state == DISPLAY_STATE_CONNECTED) {
+            render_main();
+        }
+        break;
+    case DISPLAY_SCREEN_AIRPLAY:
+        if (snap.state == DISPLAY_STATE_PLAYING || snap.state == DISPLAY_STATE_PAUSED) {
+            render_airplay_metadata(&snap);
+        } else {
+            render_main();
+        }
+        break;
+    case DISPLAY_SCREEN_TONE:
+        render_tone();
+        break;
+    case DISPLAY_SCREEN_MENU:
+        render_menu();
+        break;
+    case DISPLAY_SCREEN_INFO:
+        render_info();
+        break;
     }
 
-    u8g2_SetFont(&s_u8g2, u8g2_font_6x13_tf);
-    draw_scrolling_line(&s_u8g2, 0, 13, line, top_max_w);
-
-    // Line 2: Progress bar
-    u8g2_SetFont(&s_u8g2, u8g2_font_5x8_tf);
-    draw_progress(&s_u8g2, 30, snap.position_secs, snap.duration_secs);
-#else
-    // Full 4-line layout for 128x64 displays
-    // Line 1: Title (larger font, clipped for pause indicator)
-    u8g2_SetFont(&s_u8g2, u8g2_font_7x14B_tf);
-    draw_scrolling_line(&s_u8g2, 0, 13, snap.title[0] ? snap.title : "---",
-                        top_max_w);
-
-    // Line 2: Artist
-    u8g2_SetFont(&s_u8g2, u8g2_font_6x13_tf);
-    draw_scrolling_line(&s_u8g2, 1, 28, snap.artist[0] ? snap.artist : "",
-                        disp_w);
-
-    // Line 3: Album
-    draw_scrolling_line(&s_u8g2, 2, 42, snap.album[0] ? snap.album : "",
-                        disp_w);
-
-    // Line 4: Progress bar with times
-    u8g2_SetFont(&s_u8g2, u8g2_font_5x8_tf);
-    draw_progress(&s_u8g2, 62, snap.position_secs, snap.duration_secs);
-#endif
-
-    // Paused indicator (top-right)
-    if (paused) {
-      u8g2_SetFont(&s_u8g2, u8g2_font_5x8_tf);
-      const char *paused_str = "||";
-      int w = u8g2_GetUTF8Width(&s_u8g2, paused_str);
-      u8g2_DrawUTF8(&s_u8g2, disp_w - w, 8, paused_str);
+    if (overlay != DISPLAY_OVL_NONE) {
+        render_overlay();
     }
-    break;
-  }
-  }
 
-  send_dirty_rows();
+    send_dirty_rows();
 }
 
 // ============================================================================
@@ -470,64 +684,39 @@ static void on_playback_event(playback_source_t source, playback_event_t event,
 // Display task
 // ============================================================================
 
-static void display_task(void *pvParameters) {
-  (void)pvParameters;
-  const TickType_t interval = pdMS_TO_TICKS(CONFIG_DISPLAY_UPDATE_MS);
-  const TickType_t one_sec = pdMS_TO_TICKS(1000);
-  const TickType_t scroll_interval = pdMS_TO_TICKS(SCROLL_INTERVAL_MS);
-  const int64_t blank_timeout_us =
-      (int64_t)CONFIG_DISPLAY_BLANK_TIMEOUT_MS * 1000;
-  TickType_t last_wake = xTaskGetTickCount();
-  bool blanked = false;
+static void display_task(void *pvParameters)
+{
+    (void)pvParameters;
+    const TickType_t interval = pdMS_TO_TICKS(CONFIG_DISPLAY_UPDATE_MS);
+    const TickType_t scroll_interval = pdMS_TO_TICKS(SCROLL_INTERVAL_MS);
+    TickType_t last_wake = xTaskGetTickCount();
 
-  // Initial render
-  display_render();
+    display_render();
 
-  while (1) {
-    bool is_playing = (s_display.state == DISPLAY_STATE_PLAYING);
+    while (1) {
+        // overlay активен → рендерим часто, чтобы отследить истечение
+        bool overlay_active;
+        taskENTER_CRITICAL(&s_ui_mux);
+        overlay_active = (s_overlay != DISPLAY_OVL_NONE);
+        taskEXIT_CRITICAL(&s_ui_mux);
 
-    // Any state other than idle standby means the panel must be showing
-    // something, regardless of which branch below ends up rendering it.
-    if (blanked && s_display.state != DISPLAY_STATE_STANDBY) {
-      u8g2_SetPowerSave(&s_u8g2, 0);
-      blanked = false;
-    }
+        if (overlay_active || s_scroll.active) {
+            if (xTaskDelayUntil(&last_wake, scroll_interval) == pdFALSE) {
+                vTaskDelay(1);
+                last_wake = xTaskGetTickCount();
+            }
+            s_display.dirty = false;
+            display_render();
+            continue;
+        }
 
-    if (s_scroll.active) {
-      // A plain delay would add each render to the frame period, tying the
-      // scroll speed to I2C timing rather than to the clock.
-      if (xTaskDelayUntil(&last_wake, scroll_interval) == pdFALSE) {
-        // Already past the deadline, so xTaskDelayUntil did not block. Yield
-        // the minimum to keep the loop from spinning, then restart the cadence
-        // from now; waiting out another whole interval would stall the scroll
-        // exactly when it is already behind.
-        vTaskDelay(1);
+        vTaskDelay(interval);
         last_wake = xTaskGetTickCount();
-      }
-      s_display.dirty = false;
-      display_render();
-      continue;
+        if (s_display.dirty) {
+            s_display.dirty = false;
+            display_render();
+        }
     }
-    if (is_playing) {
-      vTaskDelay(one_sec);
-      last_wake = xTaskGetTickCount();
-      s_display.dirty = false;
-      display_render();
-      continue;
-    }
-    vTaskDelay(interval);
-    last_wake = xTaskGetTickCount();
-    if (s_display.dirty) {
-      s_display.dirty = false;
-      display_render();
-    } else if (blank_timeout_us > 0 && !blanked &&
-               s_display.state == DISPLAY_STATE_STANDBY &&
-               esp_timer_get_time() - s_display.standby_since_us >=
-                   blank_timeout_us) {
-      u8g2_SetPowerSave(&s_u8g2, 1);
-      blanked = true;
-    }
-  }
 }
 
 // ============================================================================
@@ -682,6 +871,9 @@ void display_init(void *bus) {
   // Start display refresh task. Left unpinned: SendBuffer blocks eight times a
   // frame, and the audio core wakes every 5.8 ms, so affinity there is costly.
   xTaskCreate(display_task, "display", 4096, NULL, 3, NULL);
+
+s_screen = DISPLAY_SCREEN_MAIN;
+s_overlay = DISPLAY_OVL_NONE;
 
   ESP_LOGI(TAG, "OLED display initialized");
 }
