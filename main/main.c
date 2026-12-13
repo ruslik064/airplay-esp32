@@ -65,6 +65,10 @@
 #include "reflex_uart.h"
 #endif
 
+#ifdef CONFIG_UI_MANAGER_ENABLE
+#include "ui_manager.h"
+#endif
+
 #include "iot_board.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -380,40 +384,24 @@ static void on_ir_code(uint32_t code, bool is_repeat)
 {
     ESP_LOGI("ir", "code=0x%08lX (repeat=%d)", (unsigned long)code, is_repeat);
 
-    if (is_repeat) {
-        /* При удержании обрабатываем только громкость / регулировки */
-        switch (code) {
-        case IR_CODE_CH_PLUS:
-            /* громкость + */
-            break;
-        case IR_CODE_CH_MINUS:
-            /* громкость - */
-            break;
-        default:
-            break;
-        }
-        return;
-    }
+    ui_on_ir(code, is_repeat);
 
-    switch (code) {
-    case IR_CODE_BASS: {
-        /* цикл по bass */
-        break;
-    }
-    case IR_CODE_MUTE: {
-        dsp_values_t v = dsp_control_get_values();
-        dsp_control_set_mute(v.mute ? 0 : 1);
-        break;
-    }
-    case IR_CODE_PLAY_PAUSE: {
-        /* playback_control_toggle_play_pause(); */
-        break;
-    }
-    default:
-        break;
-    }
 }
 
+#endif
+
+#ifdef CONFIG_UI_MANAGER_ENABLE
+static bool ui_wifi_state_cb(char *ip_out, size_t ip_sz)
+{
+    if (!wifi_is_connected()) {
+        if (ip_out && ip_sz) snprintf(ip_out, ip_sz, "---");
+        return false;
+    }
+    if (ip_out && ip_sz) {
+        wifi_get_ip_str(ip_out, ip_sz);
+    }
+    return true;
+}
 #endif
 
 void app_main(void) {
@@ -597,6 +585,10 @@ void app_main(void) {
 
 #ifdef CONFIG_REFLEX_UART_ENABLE
   reflex_uart_init();
+#endif
+
+#ifdef CONFIG_UI_MANAGER_ENABLE
+  ui_manager_init(ui_wifi_state_cb);
 #endif
 
   web_server_start(80);

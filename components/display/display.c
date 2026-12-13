@@ -14,6 +14,7 @@
 
 #include <stdio.h>
 #include <string.h>
+#include <math.h>
 
 static const char *TAG = "display";
 
@@ -312,15 +313,27 @@ void display_show_screen(display_screen_t screen) {
 void display_set_main(const display_main_data_t *data) {
   if (!data) return;
   taskENTER_CRITICAL(&s_ui_mux);
+  bool changed = (memcmp(&s_main_data, data, sizeof(*data)) != 0);
   s_main_data = *data;
   taskEXIT_CRITICAL(&s_ui_mux);
+  if (changed) {
+    taskENTER_CRITICAL(&s_display_mux);
+    s_display.dirty = true;
+    taskEXIT_CRITICAL(&s_display_mux);
+  }
 }
 
 void display_set_tone(const display_tone_data_t *data) {
   if (!data) return;
   taskENTER_CRITICAL(&s_ui_mux);
+  bool changed = (memcmp(&s_tone_data, data, sizeof(*data)) != 0);
   s_tone_data = *data;
   taskEXIT_CRITICAL(&s_ui_mux);
+  if (changed) {
+    taskENTER_CRITICAL(&s_display_mux);
+    s_display.dirty = true;
+    taskEXIT_CRITICAL(&s_display_mux);
+  }
 }
 
 void display_set_menu(const display_menu_data_t *data) {
@@ -328,6 +341,9 @@ void display_set_menu(const display_menu_data_t *data) {
   taskENTER_CRITICAL(&s_ui_mux);
   s_menu_data = *data;
   taskEXIT_CRITICAL(&s_ui_mux);
+  taskENTER_CRITICAL(&s_display_mux);
+  s_display.dirty = true;
+  taskEXIT_CRITICAL(&s_display_mux);
 }
 
 void display_show_overlay(display_overlay_t overlay) {
@@ -335,7 +351,6 @@ void display_show_overlay(display_overlay_t overlay) {
   taskENTER_CRITICAL(&s_ui_mux);
   s_overlay = overlay;
   s_overlay_until_ms = until;
-  taskEXIT_CRITICAL(&s_ui_mux);
   taskEXIT_CRITICAL(&s_ui_mux);
   taskENTER_CRITICAL(&s_display_mux);
   s_display.dirty = true;
@@ -388,31 +403,55 @@ static void render_airplay_metadata(const display_snapshot_t *snap)
   }
 }
 
+
 static void render_main(void)
 {
-  display_main_data_t d;
-  taskENTER_CRITICAL(&s_ui_mux);
-  d = s_main_data;
-  taskEXIT_CRITICAL(&s_ui_mux);
+    display_main_data_t d;
+    taskENTER_CRITICAL(&s_ui_mux);
+    d = s_main_data;
+    taskEXIT_CRITICAL(&s_ui_mux);
 
-  u8g2_SetFont(&s_u8g2, u8g2_font_7x14B_tf);
-  u8g2_DrawUTF8(&s_u8g2, 0, 12, d.source_name[0] ? d.source_name : "MUSIC");
+    /* === ЖЁЛТАЯ ЗОНА (y = 0..15) — крупнее === */
+    u8g2_SetFont(&s_u8g2, u8g2_font_7x14B_tf);
+    u8g2_DrawUTF8(&s_u8g2, 2, 13, d.source_name[0] ? d.source_name : "---");
 
-  u8g2_SetFont(&s_u8g2, u8g2_font_5x8_tf);
-  u8g2_DrawUTF8(&s_u8g2, 100, 10, d.wifi_connected ? "WiFi" : "----");
-  if (d.mute) u8g2_DrawUTF8(&s_u8g2, 92, 20, "MUTE");
+    u8g2_SetFont(&s_u8g2, u8g2_font_7x14_tf);
+    if (d.wifi_connected) {
+        u8g2_DrawUTF8(&s_u8g2, 92, 13, "WiFi");
+    } else {
+        u8g2_DrawUTF8(&s_u8g2, 100, 13, "----");
+    }
 
-  u8g2_SetFont(&s_u8g2, u8g2_font_7x14_tf);
-  char line[32];
-  snprintf(line, sizeof(line), "%s Hz", d.freq[0] ? d.freq : "---");
-  u8g2_DrawUTF8(&s_u8g2, 0, 32, line);
-  snprintf(line, sizeof(line), "%s Bit", d.res[0] ? d.res : "--");
-  u8g2_DrawUTF8(&s_u8g2, 0, 47, line);
+    u8g2_DrawHLine(&s_u8g2, 0, 15, 128);
 
-  u8g2_SetFont(&s_u8g2, u8g2_font_4x6_tf);
-  u8g2_DrawUTF8(&s_u8g2, 0, 63, "MENU TONE INFO");
+    /* === СИНЯЯ ЗОНА (y = 16..63) === */
+
+    if (d.mute) {
+        /* Компактная инвертированная плашка по центру */
+        const int bx = 36, by = 22, bw = 56, bh = 28;
+        u8g2_DrawBox(&s_u8g2, bx, by, bw, bh);   /* белый фон */
+        u8g2_SetDrawColor(&s_u8g2, 0);            /* чёрный текст */
+        u8g2_SetFont(&s_u8g2, u8g2_font_10x20_tf);
+        int w = u8g2_GetUTF8Width(&s_u8g2, "MUTE");
+        u8g2_DrawUTF8(&s_u8g2, (128 - w) / 2, 43, "MUTE");
+        u8g2_SetDrawColor(&s_u8g2, 1);
+        return;
+    }
+
+   /* Частота — 24px */
+u8g2_SetFont(&s_u8g2, u8g2_font_luBS18_tr);
+u8g2_DrawUTF8(&s_u8g2, 4, 40, d.freq[0] ? d.freq : "---");  // baseline y=40
+
+/* Hz — мелко */
+//u8g2_SetFont(&s_u8g2, u8g2_font_5x7_tf);
+u8g2_DrawUTF8(&s_u8g2, 100, 40, "Hz");
+
+/* Битность — 20px (10x20) */
+u8g2_SetFont(&s_u8g2, u8g2_font_luBS18_tr);
+u8g2_DrawUTF8(&s_u8g2, 4, 60, d.res[0] ? d.res : "--");
+//u8g2_SetFont(&s_u8g2, u8g2_font_5x7_tf);
+u8g2_DrawUTF8(&s_u8g2, 40, 60, "bit");
 }
-
 static void render_tone(void)
 {
   display_tone_data_t d;
@@ -538,15 +577,20 @@ static void display_render(void)
     snap.state = s_display.state;
     taskEXIT_CRITICAL(&s_display_mux);
 
-    uint32_t now = now_ms();                  // ← снаружи
-taskENTER_CRITICAL(&s_ui_mux);
-screen = s_screen;
-overlay = s_overlay;
-if (overlay != DISPLAY_OVL_NONE && now > s_overlay_until_ms) {
+  //  uint32_t now = now_ms();                  // ← снаружи
+  taskENTER_CRITICAL(&s_ui_mux);
+  screen = s_screen;
+  overlay = s_overlay;
+  uint32_t overlay_until = s_overlay_until_ms;
+  taskEXIT_CRITICAL(&s_ui_mux);
+
+  /* now_ms() — ВНЕ критической секции */
+  if (overlay != DISPLAY_OVL_NONE && now_ms() > overlay_until) {
     overlay = DISPLAY_OVL_NONE;
+    taskENTER_CRITICAL(&s_ui_mux);
     s_overlay = DISPLAY_OVL_NONE;
-}
-taskEXIT_CRITICAL(&s_ui_mux);
+    taskEXIT_CRITICAL(&s_ui_mux);
+  }
 
     u8g2_ClearBuffer(&s_u8g2);
     s_scroll.active = false;
@@ -612,9 +656,12 @@ static void on_playback_event(playback_source_t source, playback_event_t event,
     break;
 
   case PLAYBACK_EVENT_PLAYING:
+    int64_t t = esp_timer_get_time();   /* ← ВНЕ */
+    taskENTER_CRITICAL(&s_display_mux);
     s_display.state = DISPLAY_STATE_PLAYING;
-    s_display.sync_time_us = esp_timer_get_time();
+    s_display.sync_time_us = t;
     s_display.dirty = true;
+    taskEXIT_CRITICAL(&s_display_mux);
     break;
 
   case PLAYBACK_EVENT_PAUSED:
@@ -680,6 +727,64 @@ static void on_playback_event(playback_source_t source, playback_event_t event,
   taskEXIT_CRITICAL(&s_display_mux);
 }
 
+static void splash_equalizer(void)
+{
+    static const int barHeights[14] = {6,14,24,18,30,12,26,34,20,14,28,16,10,6};
+
+    for (int frame = 0; frame < 40; frame++) {
+        u8g2_ClearBuffer(&s_u8g2);
+
+        // === Шапка ===
+        u8g2_SetFont(&s_u8g2, u8g2_font_5x7_tf);
+        u8g2_DrawUTF8(&s_u8g2, 28, 11, "AUDIO ENGINE");
+        u8g2_DrawHLine(&s_u8g2, 0, 15, 128);
+
+        // === Логотип RUSH (крупно) ===
+        u8g2_SetFont(&s_u8g2, u8g2_font_10x20_tf);
+        u8g2_DrawUTF8(&s_u8g2, 16, 38, "RUSH");
+
+        // === DSP в инвертированном блоке ===
+        u8g2_DrawBox(&s_u8g2, 68, 18, 44, 18);
+        u8g2_SetDrawColor(&s_u8g2, 0);             // «стираем» → чёрные буквы
+        u8g2_SetFont(&s_u8g2, u8g2_font_7x14B_tf);
+        u8g2_DrawUTF8(&s_u8g2, 74, 32, "DSP");
+        u8g2_SetDrawColor(&s_u8g2, 1);
+
+        // === Эквалайзер ===
+        float scale = (frame < 8) ? (frame / 8.0f) : 1.0f;
+        for (int i = 0; i < 14; i++) {
+            int wave = (int)(sinf((frame * 0.45f) + (i * 0.6f)) * 8.0f);
+            int rawH = barHeights[i] / 2 + wave;
+            if (rawH < 3)  rawH = 3;
+            if (rawH > 22) rawH = 22;
+            int h = (int)(rawH * scale);
+            int xPos = 10 + i * 8;
+            if (h > 0) u8g2_DrawBox(&s_u8g2, xPos, 64 - h, 5, h);
+        }
+
+        // ВАЖНО: полный кадр, не dirty-rows
+        u8g2_SendBuffer(&s_u8g2);
+        vTaskDelay(pdMS_TO_TICKS(25));
+    }
+
+    // Финальный кадр без эквалайзера — пауза 1 сек
+    u8g2_ClearBuffer(&s_u8g2);
+    u8g2_SetFont(&s_u8g2, u8g2_font_5x7_tf);
+    u8g2_DrawUTF8(&s_u8g2, 28, 11, "AUDIO ENGINE");
+    u8g2_DrawHLine(&s_u8g2, 0, 15, 128);
+    u8g2_SetFont(&s_u8g2, u8g2_font_10x20_tf);
+    u8g2_DrawUTF8(&s_u8g2, 16, 38, "RUSH");
+    u8g2_DrawBox(&s_u8g2, 68, 18, 44, 18);
+    u8g2_SetDrawColor(&s_u8g2, 0);
+    u8g2_SetFont(&s_u8g2, u8g2_font_7x14B_tf);
+    u8g2_DrawUTF8(&s_u8g2, 74, 32, "DSP");
+    u8g2_SetDrawColor(&s_u8g2, 1);
+    u8g2_SendBuffer(&s_u8g2);
+    vTaskDelay(pdMS_TO_TICKS(1000));
+
+    // Сбросить shadow, чтобы следующий render_main сделал полную перерисовку
+    s_shadow_valid = false;
+}
 // ============================================================================
 // Display task
 // ============================================================================
@@ -859,7 +964,7 @@ void display_init(void *bus) {
 
   u8g2_ClearBuffer(&s_u8g2);
   u8g2_SendBuffer(&s_u8g2);
-
+  splash_equalizer();
   // Initialize state
   s_display.state = DISPLAY_STATE_STANDBY;
   s_display.standby_since_us = esp_timer_get_time();

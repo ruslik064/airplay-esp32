@@ -1,0 +1,13 @@
+menu "UI Manager"
+
+config UI_MANAGER_ENABLE
+    bool "Enable UI manager (screens + IR navigation)"
+    default y
+
+config UI_MANAGER_RETURN_TO_MAIN_MS
+    int "Return to MAIN after inactivity (ms)"
+    default 10000
+    help
+        0 = never auto-return.
+
+endmenu
