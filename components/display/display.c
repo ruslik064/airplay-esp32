@@ -411,18 +411,21 @@ static void render_main(void)
     d = s_main_data;
     taskEXIT_CRITICAL(&s_ui_mux);
 
-    /* === ЖЁЛТАЯ ЗОНА (y = 0..15) — крупнее === */
-    u8g2_SetFont(&s_u8g2, u8g2_font_7x14B_tf);
-    u8g2_DrawUTF8(&s_u8g2, 2, 13, d.source_name[0] ? d.source_name : "---");
-
-    u8g2_SetFont(&s_u8g2, u8g2_font_7x14_tf);
-    if (d.wifi_connected) {
-        u8g2_DrawUTF8(&s_u8g2, 92, 13, "WiFi");
-    } else {
-        u8g2_DrawUTF8(&s_u8g2, 100, 13, "----");
+     /* === ЖЁЛТАЯ ЗОНА (y = 0..15) — крупнее === */
+    if (d.source_name[0]) {
+        u8g2_SetFont(&s_u8g2, u8g2_font_7x14B_tf);
+        u8g2_DrawUTF8(&s_u8g2, 2, 13, d.source_name);
     }
 
-    u8g2_DrawHLine(&s_u8g2, 0, 15, 128);
+    /* Очищаем место справа под иконку на всю высоту полосы (18x16 px) */
+    u8g2_SetDrawColor(&s_u8g2, 0);
+    u8g2_DrawBox(&s_u8g2, 110, 0, 18, 16);
+    u8g2_SetDrawColor(&s_u8g2, 1);
+
+    if (d.wifi_connected) {
+        u8g2_SetFont(&s_u8g2, u8g2_font_streamline_interface_essential_wifi_t);
+        u8g2_DrawGlyph(&s_u8g2, 112, 15, 0x0030);
+    }
 
     /* === СИНЯЯ ЗОНА (y = 16..63) === */
 
@@ -438,20 +441,28 @@ static void render_main(void)
         return;
     }
 
-   /* Частота — 24px */
-u8g2_SetFont(&s_u8g2, u8g2_font_luBS18_tr);
-u8g2_DrawUTF8(&s_u8g2, 4, 40, d.freq[0] ? d.freq : "---");  // baseline y=40
+/* Частота */
+if (d.freq[0] != '\0') {
+    u8g2_SetFont(&s_u8g2, u8g2_font_luBS18_tr);
+    u8g2_uint_t w = u8g2_DrawUTF8(&s_u8g2, 4, 40, d.freq);
 
-/* Hz — мелко */
-//u8g2_SetFont(&s_u8g2, u8g2_font_5x7_tf);
-u8g2_DrawUTF8(&s_u8g2, 100, 40, "Hz");
-
-/* Битность — 20px (10x20) */
-u8g2_SetFont(&s_u8g2, u8g2_font_luBS18_tr);
-u8g2_DrawUTF8(&s_u8g2, 4, 60, d.res[0] ? d.res : "--");
-//u8g2_SetFont(&s_u8g2, u8g2_font_5x7_tf);
-u8g2_DrawUTF8(&s_u8g2, 40, 60, "bit");
+    /* Hz — мелко, сразу после числа */
+    u8g2_SetFont(&s_u8g2, u8g2_font_5x7_tf);
+    u8g2_DrawUTF8(&s_u8g2, 4 + w + 3, 40, "Hz");
 }
+
+/* Битность */
+if (d.res[0] != '\0') {
+    u8g2_SetFont(&s_u8g2, u8g2_font_luBS18_tr);
+    u8g2_uint_t w = u8g2_DrawUTF8(&s_u8g2, 4, 60, d.res);
+
+    /* bit — мелко, сразу после числа */
+    u8g2_SetFont(&s_u8g2, u8g2_font_5x7_tf);
+    u8g2_DrawUTF8(&s_u8g2, 4 + w + 3, 60, "bit");
+}
+
+}
+
 static void render_tone(void)
 {
   display_tone_data_t d;
