@@ -18,6 +18,7 @@
 #include <dirent.h>
 #include "esp_wifi.h"
 #include "dsp_control.h"
+#include "dsp_custom.h"
 
 #include "playback_control.h"
 #include "settings.h"
@@ -220,12 +221,164 @@ static void register_uri(httpd_uri_t *uri) {
 
 #define SPIFFS_CHUNK_SIZE 1024
 
+/* ===================== Custom Controls ===================== */
+
+static void add_custom_ctrl_to_json(cJSON *o, const dsp_custom_ctrl_t *c, uint8_t idx) {
+    cJSON_AddNumberToObject(o, "idx", idx);
+    cJSON_AddStringToObject(o, "label", c->label);
+    cJSON_AddNumberToObject(o, "type",  c->type);
+    cJSON_AddNumberToObject(o, "addr",  c->addr);
+    cJSON_AddNumberToObject(o, "value", c->value);
+    cJSON_AddNumberToObject(o, "min",   c->min);
+    cJSON_AddNumberToObject(o, "max",   c->max);
+    cJSON_AddNumberToObject(o, "step",  c->step);
+    cJSON_AddNumberToObject(o, "count", c->count);
+    if (c->type == DSP_CUSTOM_SELECT) {
+        cJSON *vals = cJSON_AddArrayToObject(o, "sel_vals");
+        cJSON *lbls = cJSON_AddArrayToObject(o, "sel_labels");
+        for (int i = 0; i < c->count && i < DSP_CUSTOM_MAX_OPTIONS; i++) {
+            cJSON_AddItemToArray(vals, cJSON_CreateNumber(c->sel_vals[i]));
+            cJSON_AddItemToArray(lbls, cJSON_CreateString(c->sel_labels[i]));
+        }
+    }
+}
+
+static void parse_custom_ctrl_from_json(const cJSON *o, dsp_custom_ctrl_t *c) {
+    memset(c, 0, sizeof(*c));
+    cJSON *v;
+    if ((v = cJSON_GetObjectItem(o, "label")) && cJSON_IsString(v)) {
+        snprintf(c->label, sizeof(c->label), "%s", v->valuestring);
+    }
+    if ((v = cJSON_GetObjectItem(o, "type")) && cJSON_IsNumber(v)) {
+        c->type = (uint8_t)v->valueint;
+    }
+    if ((v = cJSON_GetObjectItem(o, "addr")) && cJSON_IsNumber(v)) {
+        c->addr = (uint16_t)v->valueint;
+    }
+    if ((v = cJSON_GetObjectItem(o, "min")) && cJSON_IsNumber(v)) {
+        c->min = (int32_t)v->valueint;
+    }
+    if ((v = cJSON_GetObjectItem(o, "max")) && cJSON_IsNumber(v)) {
+        c->max = (int32_t)v->valueint;
+    }
+    if ((v = cJSON_GetObjectItem(o, "step")) && cJSON_IsNumber(v)) {
+        c->step = (int32_t)v->valueint;
+    }
+    if (c->type == DSP_CUSTOM_SELECT) {
+        cJSON *vals = cJSON_GetObjectItem(o, "sel_vals");
+        cJSON *lbls = cJSON_GetObjectItem(o, "sel_labels");
+        if (cJSON_IsArray(vals) && cJSON_IsArray(lbls)) {
+            int n = cJSON_GetArraySize(vals);
+            if (n > DSP_CUSTOM_MAX_OPTIONS) n = DSP_CUSTOM_MAX_OPTIONS;
+            c->count = (uint8_t)n;
+            for (int i = 0; i < n; i++) {
+                cJSON *sv = cJSON_GetArrayItem(vals, i);
+                cJSON *sl = cJSON_GetArrayItem(lbls, i);
+                c->sel_vals[i] = cJSON_IsNumber(sv) ? sv->valueint : 0;
+                if (cJSON_IsString(sl) && sl->valuestring) {
+                    snprintf(c->sel_labels[i], sizeof(c->sel_labels[i]),
+                             "%s", sl->valuestring);
+                } else {
+                    snprintf(c->sel_labels[i], sizeof(c->sel_labels[i]),
+                             "OPT %d", i);
+                }
+            }
+        }
+    }
+}
+
+static esp_err_t dsp_custom_get_handler(httpd_req_t *req) {
+    cJSON *j = cJSON_CreateObject();
+    cJSON *arr = cJSON_AddArrayToObject(j, "controls");
+    uint8_t cnt = dsp_custom_count();
+    for (uint8_t i = 0; i < cnt; i++) {
+        dsp_custom_ctrl_t c;
+        if (dsp_custom_get(i, &c)) {
+            cJSON *o = cJSON_CreateObject();
+            add_custom_ctrl_to_json(o, &c, i);
+            cJSON_AddItemToArray(arr, o);
+        }
+    }
+    cJSON_AddNumberToObject(j, "count", cnt);
+    cJSON_AddNumberToObject(j, "max",   DSP_CUSTOM_MAX);
+    cJSON_AddBoolToObject(j, "success", true);
+    char *s = cJSON_PrintUnformatted(j);
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    httpd_resp_sendstr(req, s);
+    free(s); cJSON_Delete(j);
+    return ESP_OK;
+}
+
+static esp_err_t dsp_custom_post_handler(httpd_req_t *req) {
+    char *body = recv_body(req, 2048);
+    if (!body) { httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "No body"); return ESP_FAIL; }
+    cJSON *in = cJSON_Parse(body); free(body);
+    if (!in) { httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Bad JSON"); return ESP_FAIL; }
+
+    cJSON *act = cJSON_GetObjectItem(in, "action");
+    const char *action = (act && cJSON_IsString(act)) ? act->valuestring : "";
+
+    esp_err_t err = ESP_ERR_INVALID_ARG;
+    if (strcmp(action, "add") == 0) {
+        dsp_custom_ctrl_t c;
+        cJSON *co = cJSON_GetObjectItem(in, "ctrl");
+        if (co) {
+            parse_custom_ctrl_from_json(co, &c);
+            err = dsp_custom_add(&c, NULL);
+        }
+    } else if (strcmp(action, "update") == 0) {
+        cJSON *idx = cJSON_GetObjectItem(in, "idx");
+        cJSON *co  = cJSON_GetObjectItem(in, "ctrl");
+        if (idx && cJSON_IsNumber(idx) && co) {
+            dsp_custom_ctrl_t c;
+            parse_custom_ctrl_from_json(co, &c);
+            err = dsp_custom_update((uint8_t)idx->valueint, &c);
+        }
+    } else if (strcmp(action, "remove") == 0) {
+        cJSON *idx = cJSON_GetObjectItem(in, "idx");
+        if (idx && cJSON_IsNumber(idx)) {
+            err = dsp_custom_remove((uint8_t)idx->valueint);
+        }
+    } else if (strcmp(action, "set") == 0) {
+        cJSON *idx = cJSON_GetObjectItem(in, "idx");
+        cJSON *val = cJSON_GetObjectItem(in, "value");
+        if (idx && cJSON_IsNumber(idx) && val && cJSON_IsNumber(val)) {
+            err = dsp_custom_set_value((uint8_t)idx->valueint,
+                                       (int32_t)val->valueint);
+        }
+    }
+    cJSON_Delete(in);
+
+    cJSON *resp = cJSON_CreateObject();
+    cJSON_AddBoolToObject(resp, "success", err == ESP_OK);
+    if (err != ESP_OK) cJSON_AddStringToObject(resp, "error", esp_err_to_name(err));
+    char *s = cJSON_PrintUnformatted(resp);
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_sendstr(req, s);
+    free(s); cJSON_Delete(resp);
+    return ESP_OK;
+}
+
 /* ===================== DSP map ===================== */
 
 static esp_err_t dsp_map_get_handler(httpd_req_t *req) {
     dsp_map_t m = dsp_control_get_map();
     cJSON *j = cJSON_CreateObject();
     cJSON *p = cJSON_AddObjectToObject(j, "map");
+
+    /* Source — новый формат */
+    {
+        cJSON *o = cJSON_AddObjectToObject(p, "source");
+        cJSON_AddNumberToObject(o, "addr", m.source.addr);
+        cJSON_AddNumberToObject(o, "count", m.source.count);
+        cJSON *vals = cJSON_AddArrayToObject(o, "values");
+        cJSON *lbls = cJSON_AddArrayToObject(o, "labels");
+        for (int i = 0; i < m.source.count && i < DSP_ENUM_MAX_VALUES; i++) {
+            cJSON_AddItemToArray(vals, cJSON_CreateNumber(m.source.values[i]));
+            cJSON_AddItemToArray(lbls, cJSON_CreateString(m.source.labels[i]));
+        }
+    }
 
     #define ADD_MAP(field) do { \
         const dsp_param_t *_mp = &m.field; \
@@ -235,8 +388,8 @@ static esp_err_t dsp_map_get_handler(httpd_req_t *req) {
         cJSON_AddNumberToObject(o, "min",       _mp->min); \
         cJSON_AddNumberToObject(o, "label_min", _mp->label_min); \
     } while (0)
-    ADD_MAP(source); ADD_MAP(bass);   ADD_MAP(treble);
-    ADD_MAP(boost);  ADD_MAP(loudness); ADD_MAP(mute);
+    ADD_MAP(bass); ADD_MAP(treble); ADD_MAP(boost);
+    ADD_MAP(loudness); ADD_MAP(mute);
     #undef ADD_MAP
 
     cJSON_AddBoolToObject(j, "success", true);
@@ -249,12 +402,39 @@ static esp_err_t dsp_map_get_handler(httpd_req_t *req) {
 }
 
 static esp_err_t dsp_map_post_handler(httpd_req_t *req) {
-    char *body = recv_body(req, 2048);
+    char *body = recv_body(req, 4096);
     if (!body) { httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "No body"); return ESP_FAIL; }
     cJSON *in = cJSON_Parse(body); free(body);
     if (!in) { httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Bad JSON"); return ESP_FAIL; }
 
     dsp_map_t m = dsp_control_get_map();
+
+    /* Source — новый формат */
+    cJSON *src = cJSON_GetObjectItem(in, "source");
+    if (src) {
+        cJSON *a = cJSON_GetObjectItem(src, "addr");
+        if (a && cJSON_IsNumber(a)) m.source.addr = (uint16_t)a->valueint;
+
+        cJSON *vals = cJSON_GetObjectItem(src, "values");
+        cJSON *lbls = cJSON_GetObjectItem(src, "labels");
+        if (cJSON_IsArray(vals) && cJSON_IsArray(lbls)) {
+            int n = cJSON_GetArraySize(vals);
+            if (n > DSP_ENUM_MAX_VALUES) n = DSP_ENUM_MAX_VALUES;
+            m.source.count = (uint8_t)n;
+            for (int i = 0; i < n; i++) {
+                cJSON *v = cJSON_GetArrayItem(vals, i);
+                cJSON *l = cJSON_GetArrayItem(lbls, i);
+                m.source.values[i] = cJSON_IsNumber(v) ? v->valueint : 0;
+                if (cJSON_IsString(l) && l->valuestring) {
+                    snprintf(m.source.labels[i], DSP_ENUM_LABEL_LEN, "%s",
+                             l->valuestring);
+                } else {
+                    snprintf(m.source.labels[i], DSP_ENUM_LABEL_LEN, "INPUT %d", i);
+                }
+            }
+        }
+    }
+
     #define READ_MAP(field) do { \
         cJSON *o = cJSON_GetObjectItem(in, #field); \
         if (o) { \
@@ -268,8 +448,8 @@ static esp_err_t dsp_map_post_handler(httpd_req_t *req) {
             if (lm && cJSON_IsNumber(lm)) m.field.label_min = (int8_t)lm->valueint; \
         } \
     } while (0)
-    READ_MAP(source); READ_MAP(bass);   READ_MAP(treble);
-    READ_MAP(boost);  READ_MAP(loudness); READ_MAP(mute);
+    READ_MAP(bass); READ_MAP(treble); READ_MAP(boost);
+    READ_MAP(loudness); READ_MAP(mute);
     #undef READ_MAP
     cJSON_Delete(in);
 
@@ -297,6 +477,26 @@ static esp_err_t dsp_params_get_handler(httpd_req_t *req) {
     cJSON *j = cJSON_CreateObject();
     cJSON *p = cJSON_AddObjectToObject(j, "params");
 
+    /* Source — особый случай: value = index, есть label + labels[] */
+    {
+        cJSON *sp = cJSON_AddObjectToObject(p, "source");
+        bool cfg = dsp_enum_configured(&m.source);
+        cJSON_AddNumberToObject(sp, "value", v.source);
+        cJSON_AddBoolToObject  (sp, "configured", cfg);
+        cJSON_AddNumberToObject(sp, "count", m.source.count);
+        if (cfg && v.source >= 0 && v.source < m.source.count) {
+            cJSON_AddStringToObject(sp, "label", m.source.labels[v.source]);
+        } else {
+            cJSON_AddStringToObject(sp, "label", "---");
+        }
+        cJSON *lbls = cJSON_AddArrayToObject(sp, "labels");
+        cJSON *vals = cJSON_AddArrayToObject(sp, "values");
+        for (int i = 0; i < m.source.count && i < DSP_ENUM_MAX_VALUES; i++) {
+            cJSON_AddItemToArray(lbls, cJSON_CreateString(m.source.labels[i]));
+            cJSON_AddItemToArray(vals, cJSON_CreateNumber(m.source.values[i]));
+        }
+    }
+
     #define ADD_VAL(field) do { \
         const dsp_param_t *_mp = &m.field; \
         bool _cfg = dsp_param_configured(_mp); \
@@ -309,8 +509,8 @@ static esp_err_t dsp_params_get_handler(httpd_req_t *req) {
         cJSON_AddNumberToObject(o, "count",     _mp->count); \
         cJSON_AddNumberToObject(o, "addr",      _mp->addr); \
     } while (0)
-    ADD_VAL(source); ADD_VAL(bass);   ADD_VAL(treble);
-    ADD_VAL(boost);  ADD_VAL(loudness); ADD_VAL(mute);
+    ADD_VAL(bass); ADD_VAL(treble); ADD_VAL(boost);
+    ADD_VAL(loudness); ADD_VAL(mute);
     #undef ADD_VAL
 
     cJSON_AddBoolToObject(j, "success", true);
@@ -341,7 +541,12 @@ static esp_err_t dsp_params_post_handler(httpd_req_t *req) {
             } \
         } \
     } while (0)
-    SET_VAL(source,   dsp_control_set_source);
+        /* source — особый случай: принимает индекс, не DSP-значение */
+    cJSON *sv = cJSON_GetObjectItem(in, "source");
+    if (sv && cJSON_IsNumber(sv)) {
+        dsp_control_set_source((int32_t)sv->valueint);
+    }
+
     SET_VAL(bass,     dsp_control_set_bass);
     SET_VAL(treble,   dsp_control_set_treble);
     SET_VAL(boost,    dsp_control_set_boost);
@@ -3503,7 +3708,7 @@ esp_err_t web_server_start(uint16_t port) {
 #ifdef CONFIG_DSP_BRIDGE_ENABLE
   // /api/dsp/selfboot GET+POST, /api/dsp/map GET+POST, /api/dsp/map/reset,
   // /api/dsp/params GET+POST = 7 handlers + 3 запас
-  config.max_uri_handlers += 10;
+  config.max_uri_handlers += 15;
 #endif
 
   config.max_resp_headers = 8;
@@ -3738,7 +3943,15 @@ esp_err_t web_server_start(uint16_t port) {
   };
   register_uri(&uri_dsp_selfboot_get);
   register_uri(&uri_dsp_selfboot_post);
-
+  
+  httpd_uri_t u_custom_get = {.uri = "/api/dsp/custom",
+                              .method = HTTP_GET,
+                              .handler = dsp_custom_get_handler};
+  httpd_uri_t u_custom_post = {.uri = "/api/dsp/custom",
+                               .method = HTTP_POST,
+                               .handler = dsp_custom_post_handler};
+  register_uri(&u_custom_get);
+  register_uri(&u_custom_post);
 
 
 

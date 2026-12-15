@@ -101,6 +101,18 @@
     <b>Source (4 входа 0..3):</b><br>
     <code>addr=0x422D, count=4, min=0, label_min=0</code>
   </p>
+  <div class='card' style='margin:0 0 12px'>
+  <h3 style='color:#fff;margin:0 0 8px'>Source (Input List)</h3>
+  <p class='hint' style='font-size:11px;color:#888;margin:0 0 8px'>
+    Label — shown in UI. Value — written to DSP.
+    Add rows, set arbitrary DSP indices (0,2,4…).
+  </p>
+  <div id='src-list' style='display:flex;flex-direction:column;gap:6px'></div>
+  <div style='margin-top:8px;display:flex;gap:8px'>
+    <button type='button' onclick='srcAdd()'>+ Add</button>
+    <button type='button' onclick='srcDel()'>− Remove last</button>
+  </div>
+</div>
   <div id='map-fields'
        style='display:grid;grid-template-columns:repeat(5,1fr);gap:8px;
               margin-top:12px'></div>
@@ -109,6 +121,23 @@
     <button class='btn btn-secondary' onclick='resetMap()'>Reset</button>
   </div>
   <div id='map-msg' style='margin-top:8px;font-size:13px'></div>  <!-- ← NEW -->
+</details>
+
+<!-- Custom Controls (web only) -->
+<details class='card'>
+  <summary style='cursor:pointer;color:#fff;font-weight:bold'>
+    🎛 Custom Controls (web only — not on OLED)
+  </summary>
+  <p class='hint' style='margin-top:12px;font-size:12px;color:#999'>
+    Create arbitrary DSP controls here. They are stored in NVS and
+    applied to DSP on boot, but not shown on OLED or in menus.
+  </p>
+  <div id='custom-list' style='margin-top:12px;display:flex;flex-direction:column;gap:10px'></div>
+  <div style='margin-top:12px'>
+    <button type='button' class='btn btn-primary' onclick='customNewForm()'>+ Add Control</button>
+  </div>
+  <div id='custom-editor' style='display:none;margin-top:12px;padding:12px;
+       border:1px dashed #444;border-radius:8px'></div>
 </details>
 
 <div class='actions' style='margin-top:16px'>
@@ -239,14 +268,15 @@ function loadParams() {
     var p = r.params;
 
     // Source dropdown
+        // Source dropdown (labels + values массивы)
     var sel = document.getElementById('source-select');
-    if (p.source.configured) {
+    if (p.source.configured && p.source.labels && p.source.labels.length) {
       var cur = p.source.value;
       sel.innerHTML = '';
-      for (var i = p.source.label_min; i <= p.source.label_max; i++) {
+      for (var i = 0; i < p.source.labels.length; i++) {
         var opt = document.createElement('option');
         opt.value = i;
-        opt.text = 'Input ' + i;
+        opt.text = p.source.labels[i] + '  (DSP ' + p.source.values[i] + ')';
         if (i === cur) opt.selected = true;
         sel.appendChild(opt);
       }
@@ -288,24 +318,79 @@ document.getElementById('source-select').addEventListener('change', function(e){
 /* ========================================================
  *  ADVANCED MAP
  * ======================================================== */
-var MAP_FIELDS = ['source','bass','treble','boost','loudness','mute'];
+var MAP_FIELDS = ['bass','treble','boost','loudness','mute'];   // БЕЗ source!
 var MAP_KEYS   = ['addr','count','min','label_min'];
+
+/* ---- Source enum (отдельно) ---- */
+var srcAddr = 0xFFFF;
+var srcRows = [{label:'INPUT 0', value:0}];
+
+function srcRender() {
+  var box = document.getElementById('src-list');
+  if (!box) return;
+  box.innerHTML = '';
+
+  var addrRow = document.createElement('div');
+  addrRow.style.cssText =
+    'font-size:11px;color:#888;display:flex;gap:8px;align-items:center';
+  addrRow.innerHTML = '<span>Address (hex):</span>'
+    + '<input type="text" id="src_addr" value="0x'
+    + (srcAddr === 0xFFFF ? 'FFFF' : srcAddr.toString(16).toUpperCase())
+    + '" style="padding:4px;background:#222;color:#fff;'
+    + 'border:1px solid #444;border-radius:4px;font:12px monospace;width:80px">';
+  box.appendChild(addrRow);
+
+  srcRows.forEach(function(r, i) {
+    var row = document.createElement('div');
+    row.style.cssText = 'display:grid;grid-template-columns:1fr 80px;gap:8px';
+    var lbl = document.createElement('input');
+    lbl.type = 'text'; lbl.value = r.label; lbl.placeholder = 'Label';
+    lbl.style.cssText =
+      'padding:4px;background:#222;color:#fff;'
+      + 'border:1px solid #444;border-radius:4px;font:12px monospace';
+    lbl.oninput = function() { srcRows[i].label = lbl.value; };
+    var val = document.createElement('input');
+    val.type = 'number'; val.value = r.value;
+    val.style.cssText =
+      'padding:4px;background:#222;color:#fff;'
+      + 'border:1px solid #444;border-radius:4px;font:12px monospace';
+    val.oninput = function() {
+      srcRows[i].value = parseInt(val.value, 10) || 0;
+    };
+    row.appendChild(lbl);
+    row.appendChild(val);
+    box.appendChild(row);
+  });
+}
+
+function srcAdd() {
+  if (srcRows.length >= 8) return;
+  srcRows.push({label: 'INPUT ' + srcRows.length, value: srcRows.length});
+  srcRender();
+}
+
+function srcDel() {
+  if (srcRows.length <= 1) return;
+  srcRows.pop();
+  srcRender();
+}
 
 function renderMap(r) {
   var box = document.getElementById('map-fields');
   box.innerHTML = '';
-  MAP_FIELDS.forEach(function(f){
+  MAP_FIELDS.forEach(function(f) {
     var p = r.map[f];
-    MAP_KEYS.forEach(function(k){
+    MAP_KEYS.forEach(function(k) {
       var wrap = document.createElement('label');
-      wrap.style.cssText = 'font-size:11px;color:#888;display:flex;flex-direction:column';
+      wrap.style.cssText =
+        'font-size:11px;color:#888;display:flex;flex-direction:column';
       wrap.textContent = f + '.' + k;
       var inp = document.createElement('input');
       inp.type = 'text';
       inp.id = 'm_' + f + '_' + k;
       inp.style.cssText =
-        'padding:6px;border-radius:6px;border:1px solid #444;' +
-        'background:#222;color:#fff;font:12px monospace;min-width:0';
+        'padding:6px;border-radius:6px;border:1px solid #444;'
+        + 'background:#222;color:#fff;font:12px monospace;min-width:0';
       inp.value = (k === 'addr')
         ? ('0x' + (p.addr === 0xFFFF ? 'FFFF' : p.addr.toString(16).toUpperCase()))
         : p[k];
@@ -316,14 +401,41 @@ function renderMap(r) {
 }
 
 function loadMap() {
-  dspGet('/api/dsp/map').then(renderMap).catch(function(e){ console.error(e); });
+  dspGet('/api/dsp/map').then(function(r) {
+    var s = r.map.source;
+    srcAddr = s.addr;
+    srcRows = [];
+    var cnt = Math.min(s.count || 0, (s.labels && s.labels.length) || 0);
+    for (var i = 0; i < cnt; i++) {
+      srcRows.push({
+        label: s.labels[i] || ('INPUT ' + i),
+        value: s.values[i] || 0
+      });
+    }
+    if (srcRows.length === 0) srcRows = [{label:'INPUT 0', value:0}];
+    srcRender();
+    renderMap(r);
+  }).catch(function(e){ console.error(e); });
 }
 
 function saveMap() {
-  var obj = {};
-  MAP_FIELDS.forEach(function(f){
+  var addrEl = document.getElementById('src_addr');
+  var addrStr = addrEl ? addrEl.value.trim() : '0xFFFF';
+  var addr = (addrStr.indexOf('0x') === 0 || addrStr.indexOf('0X') === 0)
+    ? parseInt(addrStr, 16) : parseInt(addrStr, 10);
+  if (isNaN(addr)) addr = 0xFFFF;
+
+  var obj = {
+    source: {
+      addr: addr,
+      values: srcRows.map(function(r){ return r.value; }),
+      labels: srcRows.map(function(r){ return r.label; }),
+    }
+  };
+
+  MAP_FIELDS.forEach(function(f) {
     obj[f] = {};
-    MAP_KEYS.forEach(function(k){
+    MAP_KEYS.forEach(function(k) {
       var s = document.getElementById('m_' + f + '_' + k).value.trim();
       var v = (s.indexOf('0x') === 0 || s.indexOf('0X') === 0)
         ? parseInt(s, 16) : parseInt(s, 10);
@@ -331,21 +443,28 @@ function saveMap() {
       obj[f][k] = v;
     });
   });
+
   var msg = document.getElementById('map-msg');
   if (msg) { msg.textContent = 'Saving...'; msg.style.color = '#888'; }
 
   dspPost('/api/dsp/map', obj)
-    .then(function(r){
+    .then(function(r) {
       if (r.success) {
         if (msg) { msg.textContent = '✓ Saved'; msg.style.color = '#3fb950'; }
         loadParams();
         loadMap();
       } else {
-        if (msg) { msg.textContent = '✗ ' + (r.error || 'Failed'); msg.style.color = '#f85149'; }
+        if (msg) {
+          msg.textContent = '✗ ' + (r.error || 'Failed');
+          msg.style.color = '#f85149';
+        }
       }
     })
-    .catch(function(e){
-      if (msg) { msg.textContent = '✗ ' + e.message; msg.style.color = '#f85149'; }
+    .catch(function(e) {
+      if (msg) {
+        msg.textContent = '✗ ' + e.message;
+        msg.style.color = '#f85149';
+      }
     });
 }
 
@@ -353,6 +472,291 @@ function resetMap() {
   if (!confirm('Reset parameter map? All params become unconfigured.')) return;
   dspPost('/api/dsp/map/reset', {}).then(function(){ loadParams(); loadMap(); });
 }
+
+/* ========================================================
+ *  CUSTOM CONTROLS (web only)
+ * ======================================================== */
+var customList = [];         /* кэш из сервера */
+var customEditIdx = -1;      /* -1 = новый, >=0 = редактируем */
+
+function customLoad() {
+  dspGet('/api/dsp/custom').then(function(r) {
+    customList = r.controls || [];
+    customRender();
+  }).catch(console.error);
+}
+
+function customRender() {
+  var box = document.getElementById('custom-list');
+  if (!box) return;
+  box.innerHTML = '';
+
+  customList.forEach(function(c, idx) {
+    var row = document.createElement('div');
+    row.style.cssText =
+      'display:flex;flex-wrap:wrap;align-items:center;gap:8px;'
+      + 'padding:8px 10px;border-radius:6px;background:#1a1a1a;'
+      + 'border:1px solid #333';
+
+    /* label */
+    var lbl = document.createElement('span');
+    lbl.style.cssText = 'color:#fff;font-weight:600;min-width:120px';
+    lbl.textContent = c.label + '  ';
+    var addrSpan = document.createElement('span');
+    addrSpan.style.cssText = 'color:#888;font-size:11px;font-family:monospace';
+    addrSpan.textContent = '0x' + c.addr.toString(16).toUpperCase()
+                         + ' [' + c.type + ']';
+    lbl.appendChild(addrSpan);
+    row.appendChild(lbl);
+
+    /* value widget */
+    if (c.type === 0) {
+      /* toggle */
+      var cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.checked = c.value !== 0;
+      cb.style.cssText = 'width:18px;height:18px';
+      cb.onchange = function() {
+        dspPost('/api/dsp/custom',
+                {action:'set', idx:idx, value: cb.checked ? 1 : 0})
+          .then(customLoad);
+      };
+      row.appendChild(cb);
+    } else if (c.type === 1) {
+      /* range */
+      var sl = document.createElement('input');
+      sl.type = 'range';
+      sl.min = c.min; sl.max = c.max; sl.step = c.step || 1;
+      sl.value = c.value;
+      sl.style.cssText = 'flex:1;min-width:100px';
+      var sv = document.createElement('span');
+      sv.style.cssText = 'color:#fff;font-family:monospace;min-width:40px;text-align:right';
+      sv.textContent = c.value;
+      sl.oninput = function() { sv.textContent = sl.value; };
+      sl.onchange = function() {
+        dspPost('/api/dsp/custom',
+                {action:'set', idx:idx, value: +sl.value})
+          .then(customLoad);
+      };
+      row.appendChild(sl);
+      row.appendChild(sv);
+    } else if (c.type === 2) {
+      /* select */
+      var sel = document.createElement('select');
+      sel.style.cssText =
+        'padding:4px;background:#222;color:#fff;border:1px solid #444;'
+        + 'border-radius:4px;font:12px monospace;flex:1;min-width:100px';
+      for (var i = 0; i < c.count; i++) {
+        var opt = document.createElement('option');
+        opt.value = c.sel_vals[i];
+        opt.text = c.sel_labels[i];
+        if (c.sel_vals[i] === c.value) opt.selected = true;
+        sel.appendChild(opt);
+      }
+      sel.onchange = function() {
+        dspPost('/api/dsp/custom',
+                {action:'set', idx:idx, value: +sel.value})
+          .then(customLoad);
+      };
+      row.appendChild(sel);
+    }
+
+    /* edit/delete buttons */
+    var editBtn = document.createElement('button');
+    editBtn.type = 'button';
+    editBtn.textContent = '✎';
+    editBtn.title = 'Edit';
+    editBtn.style.cssText = 'padding:4px 10px;background:#2196f3;color:#fff;border:0;border-radius:4px;cursor:pointer';
+    editBtn.onclick = function(){ customEditForm(idx); };
+    row.appendChild(editBtn);
+
+    var delBtn = document.createElement('button');
+    delBtn.type = 'button';
+    delBtn.textContent = '✖';
+    delBtn.title = 'Delete';
+    delBtn.style.cssText = 'padding:4px 10px;background:#e53935;color:#fff;border:0;border-radius:4px;cursor:pointer';
+    delBtn.onclick = function(){
+      if (!confirm('Delete "' + c.label + '"?')) return;
+      dspPost('/api/dsp/custom', {action:'remove', idx:idx})
+        .then(customLoad);
+    };
+    row.appendChild(delBtn);
+
+    box.appendChild(row);
+  });
+}
+
+function customNewForm() {
+  customEditIdx = -1;
+  customShowForm({
+    label:'', type:0, addr:0xFFFF, min:0, max:1, step:1,
+    count:0, sel_vals:[], sel_labels:[]
+  });
+}
+
+function customEditForm(idx) {
+  customEditIdx = idx;
+  customShowForm(customList[idx]);
+}
+
+function customShowForm(c) {
+  var ed = document.getElementById('custom-editor');
+  ed.style.display = 'block';
+  ed.innerHTML = '';
+
+  function field(labelText, inputEl) {
+    var row = document.createElement('div');
+    row.style.cssText = 'display:flex;gap:8px;align-items:center;margin-bottom:6px';
+    var lbl = document.createElement('label');
+    lbl.style.cssText = 'color:#aaa;font-size:12px;min-width:80px';
+    lbl.textContent = labelText;
+    row.appendChild(lbl);
+    row.appendChild(inputEl);
+    ed.appendChild(row);
+    return inputEl;
+  }
+
+  function mkInput(type, value, width) {
+    var i = document.createElement('input');
+    i.type = type; i.value = value;
+    i.style.cssText =
+      'padding:6px;background:#222;color:#fff;border:1px solid #444;'
+      + 'border-radius:4px;font:12px monospace;width:' + (width||'120px');
+    return i;
+  }
+
+  var fLabel = field('Label', mkInput('text', c.label, '200px'));
+  var fType = field('Type', (function(){
+    var s = document.createElement('select');
+    s.style.cssText =
+      'padding:6px;background:#222;color:#fff;border:1px solid #444;'
+      + 'border-radius:4px;font:12px monospace';
+    [['0','Toggle'],['1','Range'],['2','Select']].forEach(function(t){
+      var o = document.createElement('option');
+      o.value = t[0]; o.text = t[1];
+      if (+t[0] === c.type) o.selected = true;
+      s.appendChild(o);
+    });
+    return s;
+  })());
+  var fAddr = field('Address', mkInput('text',
+    '0x' + c.addr.toString(16).toUpperCase(), '80px'));
+
+  /* type-specific container */
+  var typeBox = document.createElement('div');
+  typeBox.style.cssText = 'margin-top:8px;padding:8px;border-left:2px solid #444';
+  ed.appendChild(typeBox);
+
+  function renderTypeFields() {
+    typeBox.innerHTML = '';
+    var t = +fType.value;
+    if (t === 0) {
+      /* toggle — нечего настраивать */
+    } else if (t === 1) {
+      /* range */
+      typeBox.appendChild(field('Min', mkInput('number', c.min, '80px')));
+      typeBox.appendChild(field('Max', mkInput('number', c.max, '80px')));
+      typeBox.appendChild(field('Step', mkInput('number', c.step || 1, '80px')));
+    } else if (t === 2) {
+      /* select — динамический список */
+      var cnt = c.count || 1;
+      var rows = document.createElement('div');
+      var listId = 'custom-sel-rows';
+      rows.id = listId;
+      typeBox.appendChild(rows);
+      var addBtn = document.createElement('button');
+      addBtn.type = 'button';
+      addBtn.textContent = '+ Option';
+      addBtn.style.cssText =
+        'padding:4px 10px;background:#444;color:#fff;border:0;'
+        + 'border-radius:4px;cursor:pointer;margin-top:4px';
+      addBtn.onclick = function() {
+        var cur = rows.children.length;
+        if (cur >= 6) return;
+        addSelRow('', 0);
+      };
+      typeBox.appendChild(addBtn);
+      /* populate existing */
+      for (var i = 0; i < cnt; i++) {
+        addSelRow(c.sel_labels[i] || '', c.sel_vals[i] || 0);
+      }
+
+      function addSelRow(lbl, val) {
+        var r = document.createElement('div');
+        r.style.cssText = 'display:flex;gap:6px;margin-bottom:4px';
+        var li = mkInput('text', lbl, '120px');
+        li.placeholder = 'Label';
+        var vi = mkInput('number', val, '60px');
+        r.appendChild(li);
+        r.appendChild(vi);
+        rows.appendChild(r);
+      }
+    }
+  }
+  renderTypeFields();
+  fType.onchange = renderTypeFields;
+
+  /* Save / Cancel */
+  var actions = document.createElement('div');
+  actions.style.cssText = 'margin-top:12px;display:flex;gap:8px';
+  var saveBtn = document.createElement('button');
+  saveBtn.type = 'button';
+  saveBtn.className = 'btn btn-primary';
+  saveBtn.textContent = 'Save';
+  saveBtn.onclick = function() {
+    var addrStr = fAddr.value.trim();
+    var addr = (addrStr.indexOf('0x') === 0 || addrStr.indexOf('0X') === 0)
+      ? parseInt(addrStr, 16) : parseInt(addrStr, 10);
+    if (isNaN(addr)) addr = 0xFFFF;
+
+    var ctrl = {
+      label: fLabel.value.trim(),
+      type: +fType.value,
+      addr: addr,
+    };
+    if (ctrl.type === 1) {
+      var inputs = typeBox.querySelectorAll('input[type=number]');
+      ctrl.min = parseInt(inputs[0].value, 10) || 0;
+      ctrl.max = parseInt(inputs[1].value, 10) || 0;
+      ctrl.step = parseInt(inputs[2].value, 10) || 1;
+    } else if (ctrl.type === 2) {
+      var rows = typeBox.querySelectorAll('#custom-sel-rows > div');
+      ctrl.sel_labels = [];
+      ctrl.sel_vals = [];
+      rows.forEach(function(r) {
+        var ins = r.querySelectorAll('input');
+        ctrl.sel_labels.push(ins[0].value.trim());
+        ctrl.sel_vals.push(parseInt(ins[1].value, 10) || 0);
+      });
+    }
+    var payload;
+    if (customEditIdx >= 0) {
+      payload = {action:'update', idx:customEditIdx, ctrl:ctrl};
+    } else {
+      payload = {action:'add', ctrl:ctrl};
+    }
+    dspPost('/api/dsp/custom', payload).then(function(r){
+      if (r.success) {
+        ed.style.display = 'none';
+        customLoad();
+      } else {
+        alert('Failed: ' + (r.error || 'unknown'));
+      }
+    });
+  };
+  var cancelBtn = document.createElement('button');
+  cancelBtn.type = 'button';
+  cancelBtn.className = 'btn btn-secondary';
+  cancelBtn.textContent = 'Cancel';
+  cancelBtn.onclick = function(){ ed.style.display = 'none'; };
+  actions.appendChild(saveBtn);
+  actions.appendChild(cancelBtn);
+  ed.appendChild(actions);
+}
+
+/* INIT: загрузить custom при открытии dsp.html */
+customLoad();
+
 
 /* ========================================================
  *  INIT
@@ -363,8 +767,11 @@ setInterval(sbRefresh, 3000);
 loadParams();
 loadMap();
 setInterval(loadParams, 3000);
-window.saveMap  = saveMap;    // ← ADD
-window.resetMap = resetMap;   // ← ADD
+window.saveMap  = saveMap;
+window.resetMap = resetMap;
+window.srcAdd   = srcAdd;      // ← добавить
+window.srcDel   = srcDel;      // ← добавить
+window.customNewForm = customNewForm;
 })();
 </script>
 </body>

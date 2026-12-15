@@ -44,8 +44,7 @@ static uint32_t now_ms(void)
 /* ================================================================
  *  Заполнение данных для дисплея
  * ================================================================ */
-static void refresh_main_data(void)
-{
+static void refresh_main_data(void) {
     dsp_values_t v = dsp_control_get_values();
     dsp_map_t    m = dsp_control_get_map();
     reflex_state_t r = reflex_get_state();
@@ -53,8 +52,10 @@ static void refresh_main_data(void)
     display_main_data_t d = {0};
 
     d.source = v.source;
-    if (dsp_param_configured(&m.source)) {
-     snprintf(d.source_name, sizeof(d.source_name), "INPUT %ld", (long)v.source);
+    if (dsp_enum_configured(&m.source) &&
+        v.source >= 0 && v.source < m.source.count) {
+        snprintf(d.source_name, sizeof(d.source_name), "%s",
+                 m.source.labels[v.source]);
     } else {
         snprintf(d.source_name, sizeof(d.source_name), "MUSIC");
     }
@@ -64,7 +65,6 @@ static void refresh_main_data(void)
 
     d.mute = (v.mute != 0);
 
-    /* Wi-Fi через callback — main.c знает про wifi.h */
     if (s_wifi_fn) {
         d.wifi_connected = s_wifi_fn(d.ip, sizeof(d.ip));
     } else {
@@ -101,16 +101,16 @@ static void refresh_tone_data(void)
     display_set_tone(&d);
 }
 
-static void refresh_menu_data(void)
-{
+static void refresh_menu_data(void) {
     dsp_values_t v = dsp_control_get_values();
     dsp_map_t    m = dsp_control_get_map();
 
     snprintf(s_menu_buf[0], sizeof(s_menu_buf[0]), "Tone Control");
 
-    if (dsp_param_configured(&m.source)) {
-   snprintf(s_menu_buf[1], sizeof(s_menu_buf[1]), "Input: %ld/%u",
-         (long)(v.source + 1), (unsigned)m.source.count);
+    if (dsp_enum_configured(&m.source) &&
+        v.source >= 0 && v.source < m.source.count) {
+        snprintf(s_menu_buf[1], sizeof(s_menu_buf[1]), "%s",
+                 m.source.labels[v.source]);
     } else {
         snprintf(s_menu_buf[1], sizeof(s_menu_buf[1]), "Input (n/a)");
     }
@@ -162,13 +162,12 @@ static void treble_step(int dir)
     dsp_control_set_treble(next);
 }
 
-static void source_next(void)
-{
+static void source_next(void) {
     dsp_map_t    m = dsp_control_get_map();
     dsp_values_t v = dsp_control_get_values();
-    if (!dsp_param_configured(&m.source)) return;
+    if (!dsp_enum_configured(&m.source)) return;
     int32_t next = v.source + 1;
-    if (next > m.source.min + m.source.count - 1) next = m.source.min;
+    if (next >= (int32_t)m.source.count) next = 0;
     dsp_control_set_source(next);
 }
 

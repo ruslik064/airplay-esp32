@@ -7,20 +7,11 @@
 extern "C" {
 #endif
 
-/* «Не сконфигурирован». Используется в dsp_param_t.addr. */
-#define DSP_ADDR_UNSET  0xFFFF
+#define DSP_ADDR_UNSET      0xFFFF
+#define DSP_ENUM_MAX_VALUES 8
+#define DSP_ENUM_LABEL_LEN  16
 
-/* Один DSP-параметр = DC-вход в SigmaStudio.
- *   addr       — адрес параметра (0xFFFF = не сконфигурирован)
- *   count      — количество вариантов (0 = не сконфигурирован)
- *   min        — минимальное значение, которое получает DSP
- *   label_min  — минимальное значение, которое видит пользователь
- *
- * Примеры:
- *   source:  addr=0x422D, count=4, min=0, label_min=0   → UI 0..3, DSP 0..3
- *   bass:    addr=0x4227, count=5, min=1, label_min=-2  → UI -2..+2, DSP 1..5
- *   boost:   addr=0x____, count=2, min=0, label_min=0   → UI 0..1, DSP 0..1
- */
+/* Range-параметр: bass, treble, boost, loudness, mute */
 typedef struct {
     uint16_t addr;
     uint8_t  count;
@@ -28,17 +19,25 @@ typedef struct {
     int8_t   label_min;
 } dsp_param_t;
 
+/* Enum-параметр: source — список (label, dsp_value) с произвольными индексами */
 typedef struct {
-    dsp_param_t source;
-    dsp_param_t bass;
-    dsp_param_t treble;
-    dsp_param_t boost;
-    dsp_param_t loudness;
-    dsp_param_t mute;
+    uint16_t addr;                                 /* 0xFFFF = unconfigured */
+    uint8_t  count;                                /* 0..8 */
+    int32_t  values[DSP_ENUM_MAX_VALUES];          /* что писать в DSP */
+    char     labels[DSP_ENUM_MAX_VALUES][DSP_ENUM_LABEL_LEN];
+} dsp_enum_param_t;
+
+typedef struct {
+    dsp_enum_param_t source;                       /* было dsp_param_t */
+    dsp_param_t      bass;
+    dsp_param_t      treble;
+    dsp_param_t      boost;
+    dsp_param_t      loudness;
+    dsp_param_t      mute;
 } dsp_map_t;
 
 typedef struct {
-    int32_t source;
+    int32_t source;    /* ИНДЕКС в source.values[], не DSP-значение */
     int32_t bass;
     int32_t treble;
     int32_t boost;
@@ -46,7 +45,6 @@ typedef struct {
     int32_t mute;
 } dsp_values_t;
 
-/* === Inline helpers === */
 static inline bool dsp_param_configured(const dsp_param_t *p) {
     return p->addr != DSP_ADDR_UNSET && p->count > 0;
 }
@@ -60,16 +58,18 @@ static inline int32_t dsp_param_dsp_to_label(const dsp_param_t *p, int32_t dsp) 
     return dsp - p->min + p->label_min;
 }
 
-/* === API === */
+static inline bool dsp_enum_configured(const dsp_enum_param_t *p) {
+    return p->addr != DSP_ADDR_UNSET && p->count > 0 &&
+           p->count <= DSP_ENUM_MAX_VALUES;
+}
+
 esp_err_t    dsp_control_init(void);
 dsp_map_t    dsp_control_get_map(void);
 dsp_values_t dsp_control_get_values(void);
 esp_err_t    dsp_control_set_map(const dsp_map_t *map);
 esp_err_t    dsp_control_reset_map(void);
 
-/* Сеттеры принимают DSP-значение (то, что реально пойдёт в DSP).
- * Возвращают ESP_ERR_NOT_SUPPORTED, если параметр не сконфигурирован. */
-esp_err_t dsp_control_set_source(int32_t value);
+esp_err_t dsp_control_set_source(int32_t idx);      /* ИНДЕКС в enum */
 esp_err_t dsp_control_set_bass(int32_t value);
 esp_err_t dsp_control_set_treble(int32_t value);
 esp_err_t dsp_control_set_boost(int32_t value);
