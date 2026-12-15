@@ -25,6 +25,7 @@ static uint32_t            s_overlay_until_ms = 0;
 static display_main_data_t s_main_data;
 static display_tone_data_t s_tone_data;
 static display_menu_data_t s_menu_data;
+static display_input_data_t s_input_data;
 
 static portMUX_TYPE s_ui_mux = portMUX_INITIALIZER_UNLOCKED;
 
@@ -346,6 +347,20 @@ void display_set_menu(const display_menu_data_t *data) {
   taskEXIT_CRITICAL(&s_display_mux);
 }
 
+void display_set_input(const display_input_data_t *data) {
+  if (!data) return;
+  taskENTER_CRITICAL(&s_ui_mux);
+  bool changed = (memcmp(&s_input_data, data, sizeof(*data)) != 0);
+  s_input_data = *data;
+  taskEXIT_CRITICAL(&s_ui_mux);
+  if (changed) {
+    taskENTER_CRITICAL(&s_display_mux);
+    s_display.dirty = true;
+    taskEXIT_CRITICAL(&s_display_mux);
+  }
+}
+
+
 void display_show_overlay(display_overlay_t overlay) {
   uint32_t until = now_ms() + 2000;       // ← сначала вычисляем
   taskENTER_CRITICAL(&s_ui_mux);
@@ -361,8 +376,33 @@ void display_show_overlay(display_overlay_t overlay) {
 // Рендеры экранов
 // ============================================================================
 
+static void draw_header(const char *title)
+{
+  if (title && title[0]) {
+    u8g2_SetFont(&s_u8g2, u8g2_font_7x14B_tf);
+    u8g2_DrawUTF8(&s_u8g2, 2, 13, title);
+  }
+
+  bool wifi_ok;
+  taskENTER_CRITICAL(&s_ui_mux);
+  wifi_ok = s_main_data.wifi_connected;
+  taskEXIT_CRITICAL(&s_ui_mux);
+
+  u8g2_SetDrawColor(&s_u8g2, 0);
+  u8g2_DrawBox(&s_u8g2, 110, 0, 18, 16);
+  u8g2_SetDrawColor(&s_u8g2, 1);
+
+  if (wifi_ok) {
+    u8g2_SetFont(&s_u8g2, u8g2_font_streamline_interface_essential_wifi_t);
+    u8g2_DrawGlyph(&s_u8g2, 112, 15, 0x0030);
+  }
+  u8g2_DrawHLine(&s_u8g2, 0, 15, 128);
+}
+
 static void render_airplay_metadata(const display_snapshot_t *snap)
 {
+  draw_header("AIRPLAY");
+
   bool paused = (snap->state == DISPLAY_STATE_PAUSED);
   int disp_w = u8g2_GetDisplayWidth(&s_u8g2);
   int top_max_w = paused ? disp_w - PAUSE_INDICATOR_W : disp_w;
@@ -375,24 +415,24 @@ static void render_airplay_metadata(const display_snapshot_t *snap)
   else           snprintf(line, sizeof(line), "%s", title);
 
   u8g2_SetFont(&s_u8g2, u8g2_font_6x13_tf);
-  draw_scrolling_line(&s_u8g2, 0, 13, line, top_max_w);
+  draw_scrolling_line(&s_u8g2, 0, 28, line, top_max_w);
 
   u8g2_SetFont(&s_u8g2, u8g2_font_5x8_tf);
-  draw_progress(&s_u8g2, 30, snap->position_secs, snap->duration_secs);
+  draw_progress(&s_u8g2, 42, snap->position_secs, snap->duration_secs);
 #else
   u8g2_SetFont(&s_u8g2, u8g2_font_7x14B_tf);
-  draw_scrolling_line(&s_u8g2, 0, 13,
+  draw_scrolling_line(&s_u8g2, 0, 29,
                       snap->title[0] ? snap->title : "---", top_max_w);
 
   u8g2_SetFont(&s_u8g2, u8g2_font_6x13_tf);
-  draw_scrolling_line(&s_u8g2, 1, 28,
+  draw_scrolling_line(&s_u8g2, 1, 42,
                       snap->artist[0] ? snap->artist : "", disp_w);
 
-  draw_scrolling_line(&s_u8g2, 2, 42,
+  draw_scrolling_line(&s_u8g2, 2, 54,
                       snap->album[0] ? snap->album : "", disp_w);
 
   u8g2_SetFont(&s_u8g2, u8g2_font_5x8_tf);
-  draw_progress(&s_u8g2, 62, snap->position_secs, snap->duration_secs);
+  draw_progress(&s_u8g2, 63, snap->position_secs, snap->duration_secs);
 #endif
 
   if (paused) {
@@ -402,6 +442,7 @@ static void render_airplay_metadata(const display_snapshot_t *snap)
     u8g2_DrawUTF8(&s_u8g2, disp_w - w, 8, p);
   }
 }
+
 
 
 static void render_main(void)
@@ -465,86 +506,97 @@ if (d.res[0] != '\0') {
 
 static void render_tone(void)
 {
+  draw_header("TONE");
+
   display_tone_data_t d;
   taskENTER_CRITICAL(&s_ui_mux);
   d = s_tone_data;
   taskEXIT_CRITICAL(&s_ui_mux);
 
-  u8g2_SetFont(&s_u8g2, u8g2_font_6x13B_tf);
-  u8g2_DrawUTF8(&s_u8g2, 0, 11, "TONE");
-
-  u8g2_SetFont(&s_u8g2, u8g2_font_6x13_tf);
-  int y = 24;
-  char v[8];
-
-  u8g2_DrawUTF8(&s_u8g2, d.field == 0 ? 2 : 0, y, d.field == 0 ? ">BASS" : " BASS");
-  if (d.bass_min != 0 || d.bass_max != 0) {
-    snprintf(v, sizeof(v), "%+d", d.bass);
-    u8g2_DrawUTF8(&s_u8g2, 105, y, v);
-  } else {
-    u8g2_DrawUTF8(&s_u8g2, 100, y, "---");
+  if (!d.configured) {
+    u8g2_SetFont(&s_u8g2, u8g2_font_7x14B_tf);
+    const char *txt = "not config";
+    int w = u8g2_GetUTF8Width(&s_u8g2, txt);
+    int h = u8g2_GetAscent(&s_u8g2);
+    u8g2_DrawUTF8(&s_u8g2, (128 - w) / 2, 42 + h / 2, txt);
+    return;
   }
-  y += 10;
 
-  u8g2_DrawUTF8(&s_u8g2, d.field == 1 ? 2 : 0, y, d.field == 1 ? ">TREB" : " TREB");
-  if (d.treble_min != 0 || d.treble_max != 0) {
-    snprintf(v, sizeof(v), "%+d", d.treble);
-    u8g2_DrawUTF8(&s_u8g2, 105, y, v);
-  } else {
-    u8g2_DrawUTF8(&s_u8g2, 100, y, "---");
-  }
-  y += 10;
+  /* Field name — top of blue zone */
+  u8g2_SetFont(&s_u8g2, u8g2_font_7x14B_tf);
+  int w = u8g2_GetUTF8Width(&s_u8g2, d.field_name);
+  u8g2_DrawUTF8(&s_u8g2, (128 - w) / 2, 30, d.field_name);
 
-  u8g2_DrawUTF8(&s_u8g2, d.field == 2 ? 2 : 0, y, d.field == 2 ? ">BOOST" : " BOOST");
-  u8g2_DrawUTF8(&s_u8g2, 100, y, d.boost_cfg ? (d.boost ? "ON" : "OFF") : "---");
-  y += 10;
-
-  u8g2_DrawUTF8(&s_u8g2, d.field == 3 ? 2 : 0, y, d.field == 3 ? ">LOUD" : " LOUD");
-  u8g2_DrawUTF8(&s_u8g2, 100, y, d.loudness_cfg ? (d.loudness ? "ON" : "OFF") : "---");
+  /* Value — large, centered */
+  u8g2_SetFont(&s_u8g2, u8g2_font_10x20_tf);
+  w = u8g2_GetUTF8Width(&s_u8g2, d.value_text);
+  u8g2_DrawUTF8(&s_u8g2, (128 - w) / 2, 56, d.value_text);
 }
 
 static void render_menu(void)
 {
+  draw_header("MENU");
+
   display_menu_data_t d;
   taskENTER_CRITICAL(&s_ui_mux);
   d = s_menu_data;
   taskEXIT_CRITICAL(&s_ui_mux);
 
-  u8g2_SetFont(&s_u8g2, u8g2_font_6x13B_tf);
-  u8g2_DrawUTF8(&s_u8g2, 0, 11, "MENU");
-
-  u8g2_SetFont(&s_u8g2, u8g2_font_6x13_tf);
-  uint8_t start = 0;
-  if (d.cursor >= 4) start = d.cursor - 3;
-  uint8_t end = start + 4;
-  if (end > d.count) end = d.count;
-
-  int y = 22;
-  for (uint8_t i = start; i < end; i++) {
-    bool sel = (i == d.cursor);
-    if (sel) u8g2_DrawUTF8(&s_u8g2, 0, y, ">");
-    u8g2_DrawUTF8(&s_u8g2, 8, y, d.items[i] ? d.items[i] : "?");
-    y += 11;
-  }
+  u8g2_SetFont(&s_u8g2, u8g2_font_10x20_tf);
+  int w = u8g2_GetUTF8Width(&s_u8g2, d.text);
+  int h = u8g2_GetAscent(&s_u8g2);
+  u8g2_DrawUTF8(&s_u8g2, (128 - w) / 2, 40 + h / 2, d.text);
 }
 
 static void render_info(void)
 {
+  draw_header("WIFI INFO");
+
   display_main_data_t d;
   taskENTER_CRITICAL(&s_ui_mux);
   d = s_main_data;
   taskEXIT_CRITICAL(&s_ui_mux);
 
-  u8g2_SetFont(&s_u8g2, u8g2_font_6x13B_tf);
-  u8g2_DrawUTF8(&s_u8g2, 0, 11, "INFO");
-
-  u8g2_SetFont(&s_u8g2, u8g2_font_6x13_tf);
+  u8g2_SetFont(&s_u8g2, u8g2_font_7x14B_tf);
   char line[40];
   snprintf(line, sizeof(line), "WiFi: %s", d.wifi_connected ? "OK" : "DOWN");
-  u8g2_DrawUTF8(&s_u8g2, 0, 26, line);
+  u8g2_DrawUTF8(&s_u8g2, 2, 30, line);
   snprintf(line, sizeof(line), "IP: %s", d.ip[0] ? d.ip : "---");
-  u8g2_DrawUTF8(&s_u8g2, 0, 40, line);
-  u8g2_DrawUTF8(&s_u8g2, 0, 54, "LEFT: back");
+  u8g2_DrawUTF8(&s_u8g2, 2, 50, line);
+}
+
+static void render_input(void)
+{
+  draw_header("INPUT");
+
+  display_input_data_t d;
+  taskENTER_CRITICAL(&s_ui_mux);
+  d = s_input_data;
+  taskEXIT_CRITICAL(&s_ui_mux);
+
+  u8g2_SetFont(&s_u8g2, u8g2_font_7x14B_tf);
+  int w = u8g2_GetUTF8Width(&s_u8g2, d.label);
+  if (w > 124) {
+    u8g2_SetFont(&s_u8g2, u8g2_font_5x7_tf);
+    w = u8g2_GetUTF8Width(&s_u8g2, d.label);
+  }
+  int h = u8g2_GetAscent(&s_u8g2);
+  u8g2_DrawUTF8(&s_u8g2, (128 - w) / 2, 40 + h / 2, d.label);
+}
+
+static void render_airplay_idle(void)
+{
+  draw_header("AIRPLAY");
+
+  u8g2_SetFont(&s_u8g2, u8g2_font_7x14B_tf);
+  const char *txt = "iPhone Connected";
+  int w = u8g2_GetUTF8Width(&s_u8g2, txt);
+  if (w > 124) {
+    u8g2_SetFont(&s_u8g2, u8g2_font_5x7_tf);
+    w = u8g2_GetUTF8Width(&s_u8g2, txt);
+  }
+  int h = u8g2_GetAscent(&s_u8g2);
+  u8g2_DrawUTF8(&s_u8g2, (128 - w) / 2, 42 + h / 2, txt);
 }
 
 static void render_overlay(void)
@@ -607,32 +659,32 @@ static void display_render(void)
     s_scroll.active = false;
     scroll_tick();
 
-    switch (screen) {
-    case DISPLAY_SCREEN_MAIN:
-        if (snap.state == DISPLAY_STATE_PLAYING || snap.state == DISPLAY_STATE_PAUSED) {
-            render_airplay_metadata(&snap);
-        } else if (snap.state == DISPLAY_STATE_STANDBY ||
-                   snap.state == DISPLAY_STATE_CONNECTED) {
-            render_main();
-        }
-        break;
-    case DISPLAY_SCREEN_AIRPLAY:
-        if (snap.state == DISPLAY_STATE_PLAYING || snap.state == DISPLAY_STATE_PAUSED) {
-            render_airplay_metadata(&snap);
-        } else {
-            render_main();
-        }
-        break;
-    case DISPLAY_SCREEN_TONE:
-        render_tone();
-        break;
-    case DISPLAY_SCREEN_MENU:
-        render_menu();
-        break;
-    case DISPLAY_SCREEN_INFO:
-        render_info();
-        break;
+      switch (screen) {
+  case DISPLAY_SCREEN_MAIN:
+    /* БЕЗ авто-переключения на AirPlay — всегда render_main */
+    render_main();
+    break;
+  case DISPLAY_SCREEN_AIRPLAY:
+    if (snap.state == DISPLAY_STATE_PLAYING ||
+        snap.state == DISPLAY_STATE_PAUSED) {
+      render_airplay_metadata(&snap);
+    } else {
+      render_airplay_idle();
     }
+    break;
+  case DISPLAY_SCREEN_TONE:
+    render_tone();
+    break;
+  case DISPLAY_SCREEN_MENU:
+    render_menu();
+    break;
+  case DISPLAY_SCREEN_INFO:
+    render_info();
+    break;
+  case DISPLAY_SCREEN_INPUT:
+    render_input();
+    break;
+  }
 
     if (overlay != DISPLAY_OVL_NONE) {
         render_overlay();
