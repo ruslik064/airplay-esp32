@@ -151,19 +151,21 @@ static void local_adjust_volume(float step_db) {
 
 void playback_control_play_pause(void) {
   switch (s_source) {
-  case PLAYBACK_SOURCE_AIRPLAY: {
+    case PLAYBACK_SOURCE_AIRPLAY: {
     if (dacp_is_active()) {
-      // Tell the source to toggle playback — it will FLUSH the stream
-      // on pause and RECORD on resume, so we don't need local muting.
-      // Signal the v1 grace period loop (if active) so it sends the
-      // DACP command at the right time and keeps waiting for reconnect.
-      // If not in a grace period, the flag is harmless.
       rtsp_server_request_resume();
       dacp_send_playpause();
       ESP_LOGI(TAG, "AirPlay play/pause sent via DACP");
-    } else {
-      // Fallback: mute/unmute the DAC locally when no DACP session
+    } else if (playback_events_source_active(PLAYBACK_SOURCE_AIRPLAY)) {
+      // AirPlay session exists (iPhone connected), but no DACP pairing —
+      // likely v1 protocol. Use local mute toggle as pause/resume.
       playback_control_set_muted(!s_muted);
+    } else {
+      // No AirPlay session at all — do NOT call set_muted, because it
+      // emits PLAYING/PAUSED events for AirPlay, which makes
+      // playback_events_active_source() return AIRPLAY and breaks
+      // routing in ui_manager (MAIN goes to DACP instead of Reflex).
+      ESP_LOGI(TAG, "Play/pause: no AirPlay session");
     }
     break;
   }

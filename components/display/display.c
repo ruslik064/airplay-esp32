@@ -482,25 +482,28 @@ static void render_main(void)
         return;
     }
 
-/* Частота */
-if (d.freq[0] != '\0') {
-    u8g2_SetFont(&s_u8g2, u8g2_font_luBS18_tr);
-    u8g2_uint_t w = u8g2_DrawUTF8(&s_u8g2, 4, 40, d.freq);
+if (d.airplay_active) {
+        /* AirPlay-сессия активна: две строки в синей зоне */
+        u8g2_SetFont(&s_u8g2, u8g2_font_luBS18_tr);
+        u8g2_DrawUTF8(&s_u8g2, 4, 40, "AIRPLAY");
+        u8g2_DrawUTF8(&s_u8g2, 4, 60, "44100Hz");
+    } else {
+        /* Частота */
+        if (d.freq[0] != '\0') {
+            u8g2_SetFont(&s_u8g2, u8g2_font_luBS18_tr);
+            u8g2_uint_t w = u8g2_DrawUTF8(&s_u8g2, 4, 40, d.freq);
+            u8g2_SetFont(&s_u8g2, u8g2_font_5x7_tf);
+            u8g2_DrawUTF8(&s_u8g2, 4 + w + 3, 40, "Hz");
+        }
 
-    /* Hz — мелко, сразу после числа */
-    u8g2_SetFont(&s_u8g2, u8g2_font_5x7_tf);
-    u8g2_DrawUTF8(&s_u8g2, 4 + w + 3, 40, "Hz");
-}
-
-/* Битность */
-if (d.res[0] != '\0') {
-    u8g2_SetFont(&s_u8g2, u8g2_font_luBS18_tr);
-    u8g2_uint_t w = u8g2_DrawUTF8(&s_u8g2, 4, 60, d.res);
-
-    /* bit — мелко, сразу после числа */
-    u8g2_SetFont(&s_u8g2, u8g2_font_5x7_tf);
-    u8g2_DrawUTF8(&s_u8g2, 4 + w + 3, 60, "bit");
-}
+        /* Битность */
+        if (d.res[0] != '\0') {
+            u8g2_SetFont(&s_u8g2, u8g2_font_luBS18_tr);
+            u8g2_uint_t w = u8g2_DrawUTF8(&s_u8g2, 4, 60, d.res);
+            u8g2_SetFont(&s_u8g2, u8g2_font_5x7_tf);
+            u8g2_DrawUTF8(&s_u8g2, 4 + w + 3, 60, "bit");
+        }
+    }
 
 }
 

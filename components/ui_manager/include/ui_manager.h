@@ -13,8 +13,19 @@ extern "C" {
  * Реализуется в main.c, потому что wifi.h живёт в main. */
 typedef bool (*ui_wifi_state_fn_t)(char *ip_out, size_t ip_sz);
 
-esp_err_t ui_manager_init(ui_wifi_state_fn_t wifi_fn);
+/* Транспортные операции: реализуются в main.c, потому что playback_control.h
+ * и playback_events.h лежат в main/, а не в отдельном компоненте. */
+typedef struct {
+    void (*play_pause)(void);
+    void (*next)(void);
+    void (*prev)(void);
+    void (*volume_up)(void);
+    void (*volume_down)(void);
+    bool (*is_airplay_active)(void);
+} ui_transport_ops_t;
 
+esp_err_t ui_manager_init(ui_wifi_state_fn_t wifi_fn,
+                          const ui_transport_ops_t *ops);
 /* Вызывается из IR-колбэка */
 void ui_on_ir(uint32_t code, bool is_repeat);
 

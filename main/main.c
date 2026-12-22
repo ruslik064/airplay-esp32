@@ -381,12 +381,43 @@ static void on_playback_event(playback_source_t source, playback_event_t event,
 #endif
 
 #ifdef CONFIG_IR_REMOTE_ENABLE
+static const char *ir_code_name(uint32_t code)
+{
+    switch (code) {
+    case IR_CODE_MODE:       return "MODE";
+    case IR_CODE_POWER:      return "POWER";
+    case IR_CODE_MENU:       return "MENU";
+    case IR_CODE_UP:         return "UP";
+    case IR_CODE_DOWN:       return "DOWN";
+    case IR_CODE_RIGHT:      return "RIGHT";
+    case IR_CODE_LEFT:       return "LEFT";
+    case IR_CODE_PLAY_PAUSE: return "PLAY/PAUSE";
+    case IR_CODE_CH_MINUS:   return "CH-";
+    case IR_CODE_SCAN:       return "SCAN";
+    case IR_CODE_CH_PLUS:    return "CH+";
+    case IR_CODE_MUTE:       return "MUTE";
+    case IR_CODE_EQ:         return "EQ";
+    case IR_CODE_BASS:       return "BASS";
+    default:                 return "?";
+    }
+}
+
 static void on_ir_code(uint32_t code, bool is_repeat)
 {
-    ESP_LOGI("ir", "code=0x%08lX (repeat=%d)", (unsigned long)code, is_repeat);
+    static uint32_t s_last_code = 0;
+    static bool s_first_repeat_logged = false;
+
+    if (!is_repeat) {
+        ESP_LOGI("ir", "%s (0x%08lX)",
+                 ir_code_name(code), (unsigned long)code);
+        s_last_code = code;
+        s_first_repeat_logged = false;
+    } else if (code == s_last_code && !s_first_repeat_logged) {
+        ESP_LOGI("ir", "%s (repeat)", ir_code_name(code));
+        s_first_repeat_logged = true;
+    }
 
     ui_on_ir(code, is_repeat);
-
 }
 
 #endif
@@ -403,7 +434,48 @@ static bool ui_wifi_state_cb(char *ip_out, size_t ip_sz)
     }
     return true;
 }
+
+/* Реализации transport-операций для ui_manager.
+ * Живут здесь, потому что playback_control.h и playback_events.h
+ * лежат в main/, а не в отдельном компоненте. */
+static void ui_transport_play_pause(void)
+{
+    playback_control_play_pause();
+}
+static void ui_transport_next(void)
+{
+    playback_control_next();
+}
+static void ui_transport_prev(void)
+{
+    playback_control_prev();
+}
+static void ui_transport_volume_up(void)
+{
+    playback_control_volume_up();
+}
+static void ui_transport_volume_down(void)
+{
+    playback_control_volume_down();
+}
+static bool ui_transport_is_airplay_active(void)
+{
+    return playback_events_source_active(PLAYBACK_SOURCE_AIRPLAY);
+}
+
+static const ui_transport_ops_t s_ui_transport_ops = {
+    .play_pause        = ui_transport_play_pause,
+    .next              = ui_transport_next,
+    .prev              = ui_transport_prev,
+    .volume_up         = ui_transport_volume_up,
+    .volume_down       = ui_transport_volume_down,
+    .is_airplay_active = ui_transport_is_airplay_active,
+};
+
 #endif
+
+
+
 
 void app_main(void) {
   ESP_LOGW(TAG, "Boot: reset reason %d", (int)esp_reset_reason());
@@ -590,7 +662,7 @@ void app_main(void) {
 #endif
 
 #ifdef CONFIG_UI_MANAGER_ENABLE
-  ui_manager_init(ui_wifi_state_cb);
+  ui_manager_init(ui_wifi_state_cb, &s_ui_transport_ops);
 #endif
 
   web_server_start(80);

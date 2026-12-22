@@ -141,7 +141,7 @@ static void cmd_worker(void *arg)
             ESP_LOGW(TAG, "cmd '%s' failed", line);
             s_state.cmd_errors++;
         } else {
-            ESP_LOGD(TAG, "cmd '%s' -> '%s'", line, resp);
+            ESP_LOGI(TAG, "cmd '%s' -> '%s'", line, resp);
         }
     }
 }

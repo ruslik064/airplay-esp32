@@ -24,6 +24,7 @@ typedef struct {
     bool  wifi_connected;
     char  ip[16];
     bool  airplay_playing;
+    bool  airplay_active;     /* true — реальная AirPlay-сессия, показывать AIRPLAY/44100/16 */
 } display_main_data_t;
 
 /* Данные MENU — variant B: одна готовая строка "1. INPUT" */

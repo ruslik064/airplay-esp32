@@ -13,6 +13,7 @@
 #include <string.h>
 #include <stdio.h>
 
+
 #define TAG "ui"
 
 #define UI_STACK_DEPTH 6
@@ -27,6 +28,8 @@ typedef enum {
 } ui_state_t;
 
 static ui_wifi_state_fn_t s_wifi_fn = NULL;
+static ui_transport_ops_t s_transport_ops = {0};
+static bool transport_is_airplay_active(void);
 
 static ui_state_t s_state         = UI_STATE_MAIN;
 static ui_state_t s_stack[UI_STACK_DEPTH];
@@ -104,12 +107,14 @@ static void refresh_main_data(void)
 
     d.mute = (v.mute != 0);
 
-    if (s_wifi_fn) {
+        if (s_wifi_fn) {
         d.wifi_connected = s_wifi_fn(d.ip, sizeof(d.ip));
     } else {
         d.wifi_connected = false;
         snprintf(d.ip, sizeof(d.ip), "---");
     }
+
+    d.airplay_active = transport_is_airplay_active();
 
     display_set_main(&d);
 }
@@ -214,6 +219,30 @@ static void source_next(void)
     dsp_control_set_source(next);
 }
 
+static void transport_play_pause(void)
+{
+    if (s_transport_ops.play_pause) s_transport_ops.play_pause();
+}
+
+static void transport_next(void)
+{
+    if (s_transport_ops.next) s_transport_ops.next();
+}
+
+static void transport_prev(void)
+{
+    if (s_transport_ops.prev) s_transport_ops.prev();
+}
+
+static bool transport_is_airplay_active(void)
+{
+    return s_transport_ops.is_airplay_active
+           ? s_transport_ops.is_airplay_active()
+           : false;
+}
+
+
+
 static void tone_adjust(int dir)
 {
     dsp_map_t    m = dsp_control_get_map();
@@ -259,13 +288,21 @@ void ui_on_ir(uint32_t code, bool is_repeat)
     s_last_input_ms = now_ms();
 
     /* === Глобальные === */
-    if (code == IR_CODE_CH_PLUS) {
-        reflex_vol_up();
+          if (code == IR_CODE_CH_PLUS) {
+        if (transport_is_airplay_active()) {
+            if (s_transport_ops.volume_up) s_transport_ops.volume_up();
+        } else {
+            reflex_vol_up();
+        }
         display_show_overlay(DISPLAY_OVL_VOL_PLUS);
         return;
     }
     if (code == IR_CODE_CH_MINUS) {
-        reflex_vol_down();
+        if (transport_is_airplay_active()) {
+            if (s_transport_ops.volume_down) s_transport_ops.volume_down();
+        } else {
+            reflex_vol_down();
+        }
         display_show_overlay(DISPLAY_OVL_VOL_MINUS);
         return;
     }
@@ -284,7 +321,7 @@ void ui_on_ir(uint32_t code, bool is_repeat)
 
     /* === Локальные === */
     switch (s_state) {
-    case UI_STATE_MAIN:
+            case UI_STATE_MAIN:
         if (is_repeat) return;
         if (code == IR_CODE_MENU) {
             s_menu_cursor = 0;
@@ -292,8 +329,15 @@ void ui_on_ir(uint32_t code, bool is_repeat)
         } else if (code == IR_CODE_EQ) {
             s_tone_field = 1;
             ui_push(UI_STATE_TONE);
-        } else if (code == IR_CODE_PLAY_PAUSE) {
-            reflex_play_pause();
+                } else if (code == IR_CODE_PLAY_PAUSE) {
+            if (transport_is_airplay_active()) transport_play_pause();
+            else                                reflex_play_pause();
+        } else if (code == IR_CODE_RIGHT) {
+            if (transport_is_airplay_active()) transport_next();
+            else                                reflex_next();
+        } else if (code == IR_CODE_LEFT) {
+            if (transport_is_airplay_active()) transport_prev();
+            else                                reflex_prev();
         }
         break;
 
@@ -349,10 +393,14 @@ void ui_on_ir(uint32_t code, bool is_repeat)
         break;
     }
 
-    case UI_STATE_AIRPLAY:
+        case UI_STATE_AIRPLAY:
         if (is_repeat) return;
         if (code == IR_CODE_PLAY_PAUSE) {
-            reflex_play_pause();
+            transport_play_pause();
+        } else if (code == IR_CODE_RIGHT) {
+            transport_next();
+        } else if (code == IR_CODE_LEFT) {
+            transport_prev();
         } else if (code == IR_CODE_SCAN || code == IR_CODE_MENU) {
             ui_pop();
         } else if (code == IR_CODE_EQ) {
@@ -413,9 +461,11 @@ static void ui_task(void *arg)
     }
 }
 
-esp_err_t ui_manager_init(ui_wifi_state_fn_t wifi_fn)
+esp_err_t ui_manager_init(ui_wifi_state_fn_t wifi_fn,
+                          const ui_transport_ops_t *ops)
 {
     s_wifi_fn = wifi_fn;
+    if (ops) s_transport_ops = *ops;
     s_last_input_ms = now_ms();
     ui_reset_to_main();
     xTaskCreate(ui_task, "ui_task", 4096, NULL, 3, NULL);
@@ -425,8 +475,9 @@ esp_err_t ui_manager_init(ui_wifi_state_fn_t wifi_fn)
 
 #else
 
-esp_err_t ui_manager_init(ui_wifi_state_fn_t wifi_fn)
-{ (void)wifi_fn; return ESP_ERR_NOT_SUPPORTED; }
+esp_err_t ui_manager_init(ui_wifi_state_fn_t wifi_fn,
+                          const ui_transport_ops_t *ops)
+{ (void)wifi_fn; (void)ops; return ESP_ERR_NOT_SUPPORTED; }
 void ui_on_ir(uint32_t code, bool is_repeat) { (void)code; (void)is_repeat; }
 
 #endif
