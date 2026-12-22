@@ -56,7 +56,7 @@ static esp_err_t write_param(uint16_t addr, int32_t value) {
         (uint8_t)(value >> 24), (uint8_t)(value >> 16),
         (uint8_t)(value >> 8),  (uint8_t)(value),
     };
-    esp_err_t r = adau1467_safeload(addr, 1, buf);
+        esp_err_t r = adau1467_write(addr, 4, buf);
     if (r == ESP_OK) {
         ESP_LOGI(TAG, "write 0x%04X = %ld  OK", addr, (long)value);
     } else {
