@@ -522,15 +522,14 @@ static void render_tone(void)
     return;
   }
 
-  /* Field name — top of blue zone */
-  u8g2_SetFont(&s_u8g2, u8g2_font_7x14B_tf);
+    /* Name — luBS18, baseline 34 → top ≈ 16 (ниже жёлтой, gap 1px) */
+  u8g2_SetFont(&s_u8g2, u8g2_font_luBS18_tr);
   int w = u8g2_GetUTF8Width(&s_u8g2, d.field_name);
-  u8g2_DrawUTF8(&s_u8g2, (128 - w) / 2, 30, d.field_name);
+  u8g2_DrawUTF8(&s_u8g2, (128 - w) / 2, 34, d.field_name);
 
-  /* Value — large, centered */
-  u8g2_SetFont(&s_u8g2, u8g2_font_10x20_tf);
+  /* Value — luBS18, baseline 58 → top ≈ 40 */
   w = u8g2_GetUTF8Width(&s_u8g2, d.value_text);
-  u8g2_DrawUTF8(&s_u8g2, (128 - w) / 2, 56, d.value_text);
+  u8g2_DrawUTF8(&s_u8g2, (128 - w) / 2, 58, d.value_text);
 }
 
 static void render_menu(void)

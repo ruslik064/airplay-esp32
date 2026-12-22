@@ -172,7 +172,7 @@ static void refresh_tone_data(void)
         }
         break;
     case 3: /* LOUDNESS */
-        snprintf(d.field_name, sizeof(d.field_name), "LOUDNESS");
+        snprintf(d.field_name, sizeof(d.field_name), "LOUD");
         if (dsp_param_configured(&m.loudness)) {
             d.configured = true;
             snprintf(d.value_text, sizeof(d.value_text), "%s",

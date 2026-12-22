@@ -20,37 +20,28 @@ static volatile int  s_listen_fd = -1;
 static volatile int  s_client_fd = -1;
 static volatile bool s_stop_requested = false;
 
-static void *alloc_buf(size_t size)
-{
+static void *alloc_buf(size_t size) {
     if (size == 0) size = 1;
     void *p = heap_caps_malloc(size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (!p) {
-        p = malloc(size);
-    }
+    if (!p) p = malloc(size);
     return p;
 }
 
-static uint32_t be32(const uint8_t *p)
-{
+static uint32_t be32(const uint8_t *p) {
     return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) |
-           ((uint32_t)p[2] << 8)  | (uint32_t)p[3];
+           ((uint32_t)p[2] << 8) | (uint32_t)p[3];
 }
-
-static uint16_t be16(const uint8_t *p)
-{
+static uint16_t be16(const uint8_t *p) {
     return (uint16_t)((p[0] << 8) | p[1]);
 }
-
-static void put32(uint8_t *p, uint32_t v)
-{
+static void put32(uint8_t *p, uint32_t v) {
     p[0] = (uint8_t)(v >> 24);
     p[1] = (uint8_t)(v >> 16);
     p[2] = (uint8_t)(v >> 8);
     p[3] = (uint8_t)v;
 }
 
-static int recv_exact(int s, uint8_t *b, int n)
-{
+static int recv_exact(int s, uint8_t *b, int n) {
     int got = 0;
     while (got < n) {
         int r = recv(s, b + got, n - got, 0);
@@ -60,8 +51,7 @@ static int recv_exact(int s, uint8_t *b, int n)
     return 0;
 }
 
-static int send_exact(int s, const uint8_t *b, int n)
-{
+static int send_exact(int s, const uint8_t *b, int n) {
     int sent = 0;
     while (sent < n) {
         int r = send(s, b + sent, n - sent, 0);
@@ -71,8 +61,7 @@ static int send_exact(int s, const uint8_t *b, int n)
     return 0;
 }
 
-static int recv_cmd(int s, uint8_t *cmd_out)
-{
+static int recv_cmd(int s, uint8_t *cmd_out) {
     for (int i = 0; i < 16; i++) {
         uint8_t b;
         if (recv_exact(s, &b, 1) < 0) return -1;
@@ -86,13 +75,11 @@ static int recv_cmd(int s, uint8_t *cmd_out)
     return -1;
 }
 
-static void handle(int s)
-{
+static void handle(int s) {
     while (!s_stop_requested) {
         uint8_t cmd;
         if (recv_cmd(s, &cmd) < 0) return;
 
-        /* Заголовок как для WRITE (0x09), так и для READ (0x0A) составляет 14 байт */
         uint8_t hdr[14];
         hdr[0] = cmd;
         if (recv_exact(s, hdr + 1, 13) < 0) return;
@@ -127,17 +114,10 @@ static void handle(int s)
 
             uint32_t writeLen = (dataLen <= bodyLen) ? dataLen : bodyLen;
 
-#if CONFIG_DSP_BRIDGE_SAFELOAD
-            if (safeload && writeLen >= 4 && writeLen <= 20 && (writeLen % 4) == 0) {
-                ESP_LOGI(TAG, "SAFELOAD: a=0x%04X words=%u", addr, writeLen / 4);
-                esp_err_t serr = adau1467_safeload(addr, writeLen / 4, buf);
-                if (serr != ESP_OK) {
-                    ESP_LOGE(TAG, "SAFELOAD failed: %s", esp_err_to_name(serr));
-                    free(buf);
-                    return;
-                }
-            } else
-#endif
+            /* Pass-through: SigmaStudio отправляет полные safeload-
+             * последовательности как raw-записи в регистры 0x6000..0x6007
+             * с флагом sl=1. Не перекодируем — передаём насквозь,
+             * как USBi. */
             if (writeLen > 0) {
                 esp_err_t werr = adau1467_write_burst(addr, writeLen, buf);
                 if (werr != ESP_OK) {
@@ -215,8 +195,7 @@ static void handle(int s)
     }
 }
 
-static void task(void *arg)
-{
+static void task(void *arg) {
     int ls = socket(AF_INET, SOCK_STREAM, 0);
     if (ls < 0) {
         ESP_LOGE(TAG, "socket() failed");
@@ -263,8 +242,7 @@ static void task(void *arg)
     vTaskDelete(NULL);
 }
 
-esp_err_t sigma_tcp_start(void)
-{
+esp_err_t sigma_tcp_start(void) {
     if (s_listen_fd >= 0) return ESP_OK;
     s_stop_requested = false;
     xTaskCreatePinnedToCore(task, "sigma_tcp", 8192, NULL, 5, NULL,
@@ -272,17 +250,10 @@ esp_err_t sigma_tcp_start(void)
     return ESP_OK;
 }
 
-void sigma_tcp_stop(void)
-{
+void sigma_tcp_stop(void) {
     s_stop_requested = true;
-
     int cfd = s_client_fd;
-    if (cfd >= 0) {
-        shutdown(cfd, SHUT_RDWR);
-    }
-
+    if (cfd >= 0) shutdown(cfd, SHUT_RDWR);
     int lfd = s_listen_fd;
-    if (lfd >= 0) {
-        shutdown(lfd, SHUT_RDWR);
-    }
+    if (lfd >= 0) shutdown(lfd, SHUT_RDWR);
 }

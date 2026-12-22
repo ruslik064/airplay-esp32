@@ -25,7 +25,6 @@ esp_err_t reflex_uart_init(void);
  * очередь; ESP_ERR_TIMEOUT — если очередь полна (редко). */
 esp_err_t reflex_vol_up(void);        /* AUDIO+VOL=+ */
 esp_err_t reflex_vol_down(void);      /* AUDIO+VOL=- */
-esp_err_t reflex_mute(void);          /* AUDIO+MUTE=1 (если поддерживается) */
 esp_err_t reflex_play_pause(void);    /* AUDIO+PLAY=PAUSE */
 esp_err_t reflex_next(void);          /* AUDIO+PLAY=NEXT */
 esp_err_t reflex_prev(void);          /* AUDIO+PLAY=PREV */

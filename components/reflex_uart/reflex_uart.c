@@ -20,7 +20,6 @@
 typedef enum {
     CMD_VOL_UP,
     CMD_VOL_DOWN,
-    CMD_MUTE,
     CMD_PLAY_PAUSE,
     CMD_NEXT,
     CMD_PREV,
@@ -67,7 +66,7 @@ static int cli_command_locked(const char *cmd, char *resp, size_t resp_sz)
     resp[got] = '\0';
 
     if (got == 0) {
-        ESP_LOGW(TAG, "timeout on '%s'", cmd);
+        //ESP_LOGW(TAG, "timeout on '%s'", cmd);
         return -1;
     }
     /* Уберём хвост \r\n для удобства */
@@ -104,7 +103,6 @@ static esp_err_t enqueue(reflex_cmd_t cmd)
 
 esp_err_t reflex_vol_up(void)     { return enqueue(CMD_VOL_UP); }
 esp_err_t reflex_vol_down(void)   { return enqueue(CMD_VOL_DOWN); }
-esp_err_t reflex_mute(void)       { return enqueue(CMD_MUTE); }
 esp_err_t reflex_play_pause(void) { return enqueue(CMD_PLAY_PAUSE); }
 esp_err_t reflex_next(void)       { return enqueue(CMD_NEXT); }
 esp_err_t reflex_prev(void)       { return enqueue(CMD_PREV); }
@@ -125,7 +123,6 @@ static void cmd_worker(void *arg)
         switch (cmd) {
             case CMD_VOL_UP:     line = "AUDIO+VOL=+\r\n";       break;
             case CMD_VOL_DOWN:   line = "AUDIO+VOL=-\r\n";       break;
-            case CMD_MUTE:       line = "AUDIO+MUTE=1\r\n";      break;
             case CMD_PLAY_PAUSE: line = "AUDIO+PLAY=PAUSE\r\n";  break;
             case CMD_NEXT:       line = "AUDIO+PLAY=NEXT\r\n";   break;
             case CMD_PREV:       line = "AUDIO+PLAY=PREV\r\n";   break;
@@ -158,35 +155,74 @@ static void state_poller(void *arg)
     char buf[64];
     const TickType_t period = pdMS_TO_TICKS(CONFIG_REFLEX_UART_POLL_INTERVAL_MS);
 
-    vTaskDelay(period);   /* первый опрос — через секунду после старта */
+    bool prev_ok = false;
+    char prev_freq[16] = {0};
+    char prev_res[8] = {0};
+    char prev_name[32] = {0};
+    bool first = true;
+
+    vTaskDelay(period);   /* первый опрос — через период после старта */
 
     for (;;) {
+        bool ok = false;
+        char new_freq[16] = {0};
+        char new_res[8] = {0};
+        char new_name[32] = {0};
+
         if (xSemaphoreTake(s_uart_lock, pdMS_TO_TICKS(500)) == pdTRUE) {
-            /* SYS? — определить, жив ли Reflex */
             int n = cli_command_locked("SYS?\r\n", buf, sizeof(buf));
-            bool ok = (n >= 2) && (strncmp(buf, "OK", 2) == 0);
-            s_state.sys_ok = ok;
+            ok = (n >= 2) && (strncmp(buf, "OK", 2) == 0);
 
             if (ok) {
                 if (cli_command_locked("AUDIO+FREQ?\r\n", buf, sizeof(buf)) > 0) {
-                    strncpy(s_state.freq, buf, sizeof(s_state.freq) - 1);
-                    s_state.freq[sizeof(s_state.freq) - 1] = 0;
+                    snprintf(new_freq, sizeof(new_freq), "%.15s", buf);
                 }
                 if (cli_command_locked("AUDIO+RES?\r\n", buf, sizeof(buf)) > 0) {
-                    strncpy(s_state.res, buf, sizeof(s_state.res) - 1);
-                    s_state.res[sizeof(s_state.res) - 1] = 0;
+                    snprintf(new_res, sizeof(new_res), "%.7s", buf);
                 }
                 if (cli_command_locked("AUDIO+NAME?\r\n", buf, sizeof(buf)) > 0) {
-                    strncpy(s_state.name, buf, sizeof(s_state.name) - 1);
-                    s_state.name[sizeof(s_state.name) - 1] = 0;
+                    snprintf(new_name, sizeof(new_name), "%.31s", buf);
                 }
-                s_state.valid = true;
-                s_state.last_update_ms = (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS);
             }
             xSemaphoreGive(s_uart_lock);
         }
-        ESP_LOGI(TAG, "state: sys=%d freq='%s' res='%s' name='%s'",
-         s_state.sys_ok, s_state.freq, s_state.res, s_state.name);
+
+        /* Обновляем кэш. При !ok — очищаем, чтобы UI не показывал
+         * устаревшие данные. */
+        s_state.sys_ok = ok;
+        if (ok) {
+            snprintf(s_state.freq, sizeof(s_state.freq), "%.15s", new_freq);
+            snprintf(s_state.res,  sizeof(s_state.res),  "%.7s",  new_res);
+            snprintf(s_state.name, sizeof(s_state.name), "%.31s", new_name);
+            s_state.valid = true;
+            s_state.last_update_ms = (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS);
+        } else {
+            s_state.freq[0] = 0;
+            s_state.res[0]  = 0;
+            s_state.name[0] = 0;
+            s_state.valid = false;
+        }
+
+        /* Логируем только при изменении состояния или данных */
+        bool changed = first || (ok != prev_ok) ||
+                       (strcmp(new_freq, prev_freq) != 0) ||
+                       (strcmp(new_res,  prev_res)  != 0) ||
+                       (strcmp(new_name, prev_name) != 0);
+
+        if (changed) {
+            if (ok) {
+                ESP_LOGI(TAG, "state: sys=1 freq='%s' res='%s' name='%s'",
+                         s_state.freq, s_state.res, s_state.name);
+            } else {
+                ESP_LOGW(TAG, "state: sys=0 (Reflex not responding)");
+            }
+            prev_ok = ok;
+            snprintf(prev_freq, sizeof(prev_freq), "%.15s", new_freq);
+            snprintf(prev_res,  sizeof(prev_res),  "%.7s",  new_res);
+            snprintf(prev_name, sizeof(prev_name), "%.31s", new_name);
+            first = false;
+        }
+
         vTaskDelay(period);
     }
 }
@@ -245,7 +281,6 @@ reflex_state_t reflex_get_state(void)
 esp_err_t reflex_uart_init(void) { return ESP_ERR_NOT_SUPPORTED; }
 esp_err_t reflex_vol_up(void)     { return ESP_ERR_NOT_SUPPORTED; }
 esp_err_t reflex_vol_down(void)   { return ESP_ERR_NOT_SUPPORTED; }
-esp_err_t reflex_mute(void)       { return ESP_ERR_NOT_SUPPORTED; }
 esp_err_t reflex_play_pause(void) { return ESP_ERR_NOT_SUPPORTED; }
 esp_err_t reflex_next(void)       { return ESP_ERR_NOT_SUPPORTED; }
 esp_err_t reflex_prev(void)       { return ESP_ERR_NOT_SUPPORTED; }
