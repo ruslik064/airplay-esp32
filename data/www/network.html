@@ -28,7 +28,10 @@
 <div id='wifi-list' class='wifi-list'></div>
 <div class='form-group' style='margin-top:14px'><label for='wifi-ssid'>Network name (SSID)</label><input type='text' id='wifi-ssid' maxlength='32' placeholder='Enter or select a network' autocomplete='off' autocapitalize='off' autocorrect='off' spellcheck='false'></div>
 <div class='form-group'><label for='wifi-pass'>Password</label><input type='password' id='wifi-pass' maxlength='64' placeholder='Password' autocomplete='off' autocapitalize='off' autocorrect='off' spellcheck='false'></div>
-<div class='row'><button class='btn btn-primary' id='wifi-save' onclick='saveWiFi()'>Save and restart</button></div>
+<div class='row'>
+  <button class='btn btn-primary' id='wifi-save' onclick='saveWiFi()'>Save and restart</button>
+  <button class='btn btn-danger' id='wifi-forget' onclick='forgetWiFi()'>Forget network</button>
+</div>
 <div id='wifi-msg' class='msg'></div></div>
 <div class='card' id='speed'><h2>Speed test</h2>
 <p class='hint' style='margin:0 0 12px'>Latency and throughput between this browser and the device.</p>
@@ -112,6 +115,37 @@ async function saveWiFi(){
   catch(e){
     $('wifi-save').disabled=false;
     msg('wifi-msg',e.message||'Could not save','err');}
+}
+async function forgetWiFi(){
+  if(!confirm(
+      'Forget saved Wi-Fi credentials?\n\n' +
+      'The device will restart in Access Point mode:\n' +
+      '  SSID: ESP32-AirPlay-Setup  (open, no password)\n' +
+      '  URL:  http://192.168.4.1\n\n' +
+      'You can then enter a new network.')) return;
+
+  $('wifi-forget').disabled=true;
+  $('wifi-save').disabled=true;
+  msg('wifi-msg','Forgetting credentials and restarting…','info');
+
+  try{ await fetch('/api/wifi/forget', {method:'POST'}); } catch(e) { /* connection drops during reboot */ }
+
+  /* Устройство уходит в AP — старый IP недоступен, polling/WaitForRestart
+     здесь не помогут. Показываем статичную инструкцию. */
+  setTimeout(function(){
+    document.body.innerHTML =
+      '<main class="page" style="padding:24px;font-family:system-ui,sans-serif">' +
+      '<h1>Wi-Fi credentials erased</h1>' +
+      '<p>The device is restarting in Access Point mode.</p>' +
+      '<ol>' +
+      '<li>Wait ~5 seconds</li>' +
+      '<li>Connect your phone or computer to Wi-Fi <b>ESP32-AirPlay-Setup</b> ' +
+          '(open network, no password)</li>' +
+      '<li>Open <b>http://192.168.4.1</b> in a browser</li>' +
+      '<li>Use <b>Scan for networks</b> and enter your new Wi-Fi</li>' +
+      '</ol>' +
+      '</main>';
+  }, 2500);
 }
 
 /* ---- speed test ---- */

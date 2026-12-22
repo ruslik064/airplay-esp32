@@ -826,6 +826,35 @@ static esp_err_t wifi_config_handler(httpd_req_t *req) {
   return ESP_OK;
 }
 
+static esp_err_t wifi_forget_handler(httpd_req_t *req) {
+  ESP_LOGI(TAG, "Forgetting WiFi credentials via web interface");
+
+  /* Очищаем сохранённые учётные данные (пустые строки) */
+  esp_err_t ce = settings_clear_wifi_credentials();
+  if (ce != ESP_OK) {
+    ESP_LOGE(TAG, "Failed to clear credentials: %s", esp_err_to_name(ce));
+  }
+
+  /* На всякий случай очищаем esp_wifi NVS — если там что-то осталось
+   * от старых конфигураций */
+  esp_wifi_restore();
+
+  cJSON *response = cJSON_CreateObject();
+  cJSON_AddBoolToObject(response, "success", true);
+  char *json_str = cJSON_Print(response);
+  httpd_resp_set_type(req, "application/json");
+  httpd_resp_send(req, json_str, HTTPD_RESP_USE_STRLEN);
+  free(json_str);
+  cJSON_Delete(response);
+
+  /* Ответ отправлен — перезагружаемся */
+  vTaskDelay(pdMS_TO_TICKS(1000));
+  ESP_LOGI(TAG, "Restarting into AP mode");
+  esp_restart();
+  return ESP_OK;
+}
+
+
 static esp_err_t device_name_handler(httpd_req_t *req) {
   char content[256];
   int ret = httpd_req_recv(req, content, sizeof(content) - 1);
@@ -3677,7 +3706,7 @@ esp_err_t web_server_start(uint16_t port) {
   // Slots are allocated up front and httpd_register_uri_handler failures are
   // unchecked, so an undercount silently drops whatever registers last, which
   // is log_stream's /ws/logs. Keep these in step with the handlers below.
-  config.max_uri_handlers = 55; // 37 here + /ws/logs, plus 5 spare
+  config.max_uri_handlers = 57; // 37 here + /ws/logs, plus 5 spare
 #ifdef CONFIG_SENDSPIN_ENABLE
   config.max_uri_handlers += 5; // /sendspin + mode get/post + unpair + reset
   // The Sendspin server holds its WebSocket open for as long as the speaker
@@ -3768,6 +3797,13 @@ esp_err_t web_server_start(uint16_t port) {
                                  .method = HTTP_POST,
                                  .handler = wifi_config_handler};
   register_uri(&wifi_config_uri);
+
+  httpd_uri_t uri_wifi_forget = {
+      .uri = "/api/wifi/forget",
+      .method = HTTP_POST,
+      .handler = wifi_forget_handler,
+  };
+  register_uri(&uri_wifi_forget);
 
   httpd_uri_t device_name_uri = {.uri = "/api/device/name",
                                  .method = HTTP_POST,

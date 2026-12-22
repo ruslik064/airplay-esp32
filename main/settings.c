@@ -304,6 +304,32 @@ bool settings_has_wifi_credentials(void) {
   return settings_get_wifi_ssid(ssid, sizeof(ssid)) == ESP_OK;
 }
 
+esp_err_t settings_clear_wifi_credentials(void) {
+  nvs_handle_t nvs;
+  esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &nvs);
+  if (err != ESP_OK) {
+    ESP_LOGE(TAG, "Failed to open NVS: %s", esp_err_to_name(err));
+    return err;
+  }
+
+  esp_err_t e1 = nvs_erase_key(nvs, NVS_KEY_WIFI_SSID);
+  esp_err_t e2 = nvs_erase_key(nvs, NVS_KEY_WIFI_PASSWORD);
+  /* ESP_ERR_NVS_NOT_FOUND — ключа уже нет, это нормально */
+  if (e1 == ESP_ERR_NVS_NOT_FOUND) e1 = ESP_OK;
+  if (e2 == ESP_ERR_NVS_NOT_FOUND) e2 = ESP_OK;
+
+  err = (e1 != ESP_OK) ? e1 : e2;
+  if (err == ESP_OK) err = nvs_commit(nvs);
+  nvs_close(nvs);
+
+  if (err == ESP_OK) {
+    ESP_LOGI(TAG, "Cleared WiFi credentials");
+  } else {
+    ESP_LOGE(TAG, "Failed to clear credentials: %s", esp_err_to_name(err));
+  }
+  return err;
+}
+
 esp_err_t settings_get_device_name(char *name, size_t len) {
   if (!name || len == 0) {
     return ESP_ERR_INVALID_ARG;
