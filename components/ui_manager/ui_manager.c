@@ -371,18 +371,19 @@ void ui_on_ir(uint32_t code, bool is_repeat)
         }
         break;
 
-    case UI_STATE_TONE:
-        if (code == IR_CODE_UP && !is_repeat) {
+        case UI_STATE_TONE:
+        if (is_repeat) break;   /* все действия дискретные */
+        if (code == IR_CODE_UP) {
             s_tone_field = (s_tone_field + 3) % 4;
-        } else if (code == IR_CODE_DOWN && !is_repeat) {
+        } else if (code == IR_CODE_DOWN) {
             s_tone_field = (s_tone_field + 1) % 4;
         } else if (code == IR_CODE_LEFT) {
             tone_adjust(-1);
         } else if (code == IR_CODE_RIGHT) {
             tone_adjust(+1);
-        } else if ((code == IR_CODE_SCAN || code == IR_CODE_MENU) && !is_repeat) {
+        } else if (code == IR_CODE_SCAN || code == IR_CODE_MENU) {
             ui_pop();
-        } else if (code == IR_CODE_EQ && !is_repeat) {
+        } else if (code == IR_CODE_EQ) {
             ui_pop();
         }
         break;
