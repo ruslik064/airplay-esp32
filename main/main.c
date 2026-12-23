@@ -435,6 +435,18 @@ static bool ui_wifi_state_cb(char *ip_out, size_t ip_sz)
     return true;
 }
 
+static void ui_forget_wifi_cb(void)
+{
+    ESP_LOGW(TAG, "Forgetting WiFi credentials via IR");
+    esp_err_t e = settings_clear_wifi_credentials();
+    if (e != ESP_OK) {
+        ESP_LOGE(TAG, "clear creds failed: %s", esp_err_to_name(e));
+    }
+    vTaskDelay(pdMS_TO_TICKS(1000));
+    ESP_LOGW(TAG, "Restarting into AP mode");
+    esp_restart();
+}
+
 /* Реализации transport-операций для ui_manager.
  * Живут здесь, потому что playback_control.h и playback_events.h
  * лежат в main/, а не в отдельном компоненте. */
@@ -662,7 +674,7 @@ void app_main(void) {
 #endif
 
 #ifdef CONFIG_UI_MANAGER_ENABLE
-  ui_manager_init(ui_wifi_state_cb, &s_ui_transport_ops);
+ ui_manager_init(ui_wifi_state_cb, &s_ui_transport_ops, ui_forget_wifi_cb);
 #endif
 
   web_server_start(80);

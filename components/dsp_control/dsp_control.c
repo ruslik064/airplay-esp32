@@ -15,12 +15,17 @@ static dsp_map_t    s_map;
 static dsp_values_t s_vals;
 static SemaphoreHandle_t s_lock;
 
+/* Флаг: source был изменён вручную (persist=true) с прошлого consume.
+ * Сбрасывается dsp_control_consume_manual_source_change(). */
+static bool s_manual_source_change = false;
+
 /* ---------- defaults: всё unconfigured ---------- */
 static void map_defaults(dsp_map_t *m) {
     memset(m, 0, sizeof(*m));
-    m->source.addr       = DSP_ADDR_UNSET;
-    m->source.count      = 0;
-    m->bass.addr         = DSP_ADDR_UNSET;
+    m->source.addr          = DSP_ADDR_UNSET;
+    m->source.count         = 0;
+    m->source.airplay_index = -1;
+    m->bass.addr            = DSP_ADDR_UNSET;
     m->treble.addr       = DSP_ADDR_UNSET;
     m->boost.addr        = DSP_ADDR_UNSET;
     m->loudness.addr     = DSP_ADDR_UNSET;
@@ -111,6 +116,11 @@ esp_err_t dsp_control_init(void) {
     }
     clamp_to_map(&s_vals, &s_map);
 
+        /* Валидация airplay_index: если вне диапазона — сбрасываем */
+    if (s_map.source.airplay_index >= (int8_t)s_map.source.count) {
+        s_map.source.airplay_index = -1;
+    }
+
     if (dsp_enum_configured(&s_map.source)) {
         ESP_LOGI(TAG, "source addr=0x%04X count=%u cur=%ld",
                  s_map.source.addr, s_map.source.count, (long)s_vals.source);
@@ -158,8 +168,11 @@ esp_err_t dsp_control_set_map(const dsp_map_t *map) {
     if (!map) return ESP_ERR_INVALID_ARG;
     if (!s_lock) return ESP_ERR_INVALID_STATE;
 
-    xSemaphoreTake(s_lock, portMAX_DELAY);
+        xSemaphoreTake(s_lock, portMAX_DELAY);
     s_map = *map;
+    if (s_map.source.airplay_index >= (int8_t)s_map.source.count) {
+        s_map.source.airplay_index = -1;
+    }
     clamp_to_map(&s_vals, &s_map);
     nvs_save_blob(NVS_KEY_MAP,  &s_map,  sizeof(s_map));
     nvs_save_blob(NVS_KEY_VALS, &s_vals, sizeof(s_vals));
@@ -200,7 +213,7 @@ static esp_err_t set_one(int32_t *dst, int32_t value, const dsp_param_t *p) {
     return ESP_OK;
 }
 
-esp_err_t dsp_control_set_source(int32_t idx) {
+esp_err_t dsp_control_set_source_ex(int32_t idx, bool persist) {
     if (!s_lock) return ESP_ERR_INVALID_STATE;
     if (!dsp_enum_configured(&s_map.source)) return ESP_ERR_NOT_SUPPORTED;
     if (idx < 0 || idx >= (int32_t)s_map.source.count) return ESP_ERR_INVALID_ARG;
@@ -211,9 +224,26 @@ esp_err_t dsp_control_set_source(int32_t idx) {
 
     xSemaphoreTake(s_lock, portMAX_DELAY);
     s_vals.source = idx;
-    nvs_save_blob(NVS_KEY_VALS, &s_vals, sizeof(s_vals));
+    if (persist) {
+        nvs_save_blob(NVS_KEY_VALS, &s_vals, sizeof(s_vals));
+        s_manual_source_change = true;
+    }
     xSemaphoreGive(s_lock);
     return ESP_OK;
+}
+
+esp_err_t dsp_control_set_source(int32_t idx) {
+    return dsp_control_set_source_ex(idx, true);
+}
+
+bool dsp_control_consume_manual_source_change(void) {
+    if (!s_lock) return false;
+    bool v;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    v = s_manual_source_change;
+    s_manual_source_change = false;
+    xSemaphoreGive(s_lock);
+    return v;
 }
 
 

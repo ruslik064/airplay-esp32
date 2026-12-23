@@ -547,7 +547,13 @@ static void render_menu(void)
   u8g2_SetFont(&s_u8g2, u8g2_font_10x20_tf);
   int w = u8g2_GetUTF8Width(&s_u8g2, d.text);
   int h = u8g2_GetAscent(&s_u8g2);
-  u8g2_DrawUTF8(&s_u8g2, (128 - w) / 2, 40 + h / 2, d.text);
+  u8g2_DrawUTF8(&s_u8g2, (128 - w) / 2, 38 + h / 2, d.text);
+
+  if (d.hint[0]) {
+    u8g2_SetFont(&s_u8g2, u8g2_font_5x7_tf);
+    int hw = u8g2_GetUTF8Width(&s_u8g2, d.hint);
+    u8g2_DrawUTF8(&s_u8g2, (128 - hw) / 2, 62, d.hint);
+  }
 }
 
 static void render_info(void)

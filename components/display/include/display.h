@@ -30,6 +30,7 @@ typedef struct {
 /* Данные MENU — variant B: одна готовая строка "1. INPUT" */
 typedef struct {
     char  text[24];
+    char  hint[24];
 } display_menu_data_t;
 
 /* Данные TONE — variant B: одно поле + значение */

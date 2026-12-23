@@ -103,9 +103,12 @@
   </p>
   <div class='card' style='margin:0 0 12px'>
   <h3 style='color:#fff;margin:0 0 8px'>Source (Input List)</h3>
-  <p class='hint' style='font-size:11px;color:#888;margin:0 0 8px'>
+    <p class='hint' style='font-size:11px;color:#888;margin:0 0 8px'>
     Label — shown in UI. Value — written to DSP.
-    Add rows, set arbitrary DSP indices (0,2,4…).
+    Add rows, set arbitrary DSP indices (0,2,4…).<br>
+    <b>AirPlay radio</b> — mark which source to auto-switch to
+    when an iPhone connects. On disconnect it returns to the previous source
+    (unless you manually changed source during the session).
   </p>
   <div id='src-list' style='display:flex;flex-direction:column;gap:6px'></div>
   <div style='margin-top:8px;display:flex;gap:8px'>
@@ -325,6 +328,9 @@ var MAP_KEYS   = ['addr','count','min','label_min'];
 var srcAddr = 0xFFFF;
 var srcRows = [{label:'INPUT 0', value:0}];
 
+/* Индекс AirPlay в списке source. -1 = не назначен. */
+let srcAirplayIndex = -1;
+
 function srcRender() {
   var box = document.getElementById('src-list');
   if (!box) return;
@@ -340,25 +346,32 @@ function srcRender() {
     + 'border:1px solid #444;border-radius:4px;font:12px monospace;width:80px">';
   box.appendChild(addrRow);
 
-  srcRows.forEach(function(r, i) {
-    var row = document.createElement('div');
-    row.style.cssText = 'display:grid;grid-template-columns:1fr 80px;gap:8px';
-    var lbl = document.createElement('input');
+    srcRows.forEach((r, i) => {
+    const row = document.createElement('div');
+    row.style.cssText = 'display:grid;grid-template-columns:1fr 80px 70px;gap:8px;align-items:center';
+    const lbl = document.createElement('input');
     lbl.type = 'text'; lbl.value = r.label; lbl.placeholder = 'Label';
-    lbl.style.cssText =
-      'padding:4px;background:#222;color:#fff;'
-      + 'border:1px solid #444;border-radius:4px;font:12px monospace';
-    lbl.oninput = function() { srcRows[i].label = lbl.value; };
-    var val = document.createElement('input');
+    lbl.style.cssText = 'padding:4px;background:#222;color:#fff;border:1px solid #444;border-radius:4px;font:12px monospace';
+    lbl.oninput = () => { srcRows[i].label = lbl.value; };
+    const val = document.createElement('input');
     val.type = 'number'; val.value = r.value;
-    val.style.cssText =
-      'padding:4px;background:#222;color:#fff;'
-      + 'border:1px solid #444;border-radius:4px;font:12px monospace';
-    val.oninput = function() {
-      srcRows[i].value = parseInt(val.value, 10) || 0;
-    };
+    val.style.cssText = 'padding:4px;background:#222;color:#fff;border:1px solid #444;border-radius:4px;font:12px monospace';
+    val.oninput = () => { srcRows[i].value = parseInt(val.value, 10) || 0; };
+
+    /* Radio «AirPlay» — отметить строку как AirPlay-источник */
+    const apWrap = document.createElement('label');
+    apWrap.style.cssText = 'display:flex;align-items:center;gap:4px;cursor:pointer;color:#aaa;font-size:11px';
+    const apRadio = document.createElement('input');
+    apRadio.type = 'radio';
+    apRadio.name = 'src_airplay';
+    apRadio.checked = (i === srcAirplayIndex);
+    apRadio.onchange = () => { srcAirplayIndex = i; };
+    apWrap.appendChild(apRadio);
+    apWrap.appendChild(document.createTextNode('AirPlay'));
+
     row.appendChild(lbl);
     row.appendChild(val);
+    row.appendChild(apWrap);
     box.appendChild(row);
   });
 }
@@ -402,8 +415,9 @@ function renderMap(r) {
 
 function loadMap() {
   dspGet('/api/dsp/map').then(function(r) {
-    var s = r.map.source;
+    const s = r.map.source;
     srcAddr = s.addr;
+    srcAirplayIndex = (typeof s.airplay_index === 'number') ? s.airplay_index : -1;
     srcRows = [];
     var cnt = Math.min(s.count || 0, (s.labels && s.labels.length) || 0);
     for (var i = 0; i < cnt; i++) {
@@ -425,11 +439,12 @@ function saveMap() {
     ? parseInt(addrStr, 16) : parseInt(addrStr, 10);
   if (isNaN(addr)) addr = 0xFFFF;
 
-  var obj = {
+    const obj = {
     source: {
       addr: addr,
-      values: srcRows.map(function(r){ return r.value; }),
-      labels: srcRows.map(function(r){ return r.label; }),
+      airplay_index: srcAirplayIndex,
+      values: srcRows.map(r => r.value),
+      labels: srcRows.map(r => r.label),
     }
   };
 

@@ -25,6 +25,7 @@ typedef struct {
     uint8_t  count;                                /* 0..8 */
     int32_t  values[DSP_ENUM_MAX_VALUES];          /* что писать в DSP */
     char     labels[DSP_ENUM_MAX_VALUES][DSP_ENUM_LABEL_LEN];
+    int8_t   airplay_index;                        /* -1 = не назначен; 0..count-1 */
 } dsp_enum_param_t;
 
 typedef struct {
@@ -69,7 +70,17 @@ dsp_values_t dsp_control_get_values(void);
 esp_err_t    dsp_control_set_map(const dsp_map_t *map);
 esp_err_t    dsp_control_reset_map(void);
 
-esp_err_t dsp_control_set_source(int32_t idx);      /* ИНДЕКС в enum */
+esp_err_t dsp_control_set_source(int32_t idx);      /* ручной выбор (persist=true) */
+
+/* Установить source с явным управлением NVS-персистентностью.
+ *   persist=false — auto-switch (AirPlay): DSP-значение меняется, NVS не трогается.
+ *   persist=true  — ручной выбор: пишется в NVS. */
+esp_err_t dsp_control_set_source_ex(int32_t idx, bool persist);
+
+/* Вернуть и сбросить флаг «source был изменён вручную с прошлого вызова».
+ * Используется ui_manager, чтобы понять, что пользователь переключил
+ * source во время AirPlay-сессии — тогда auto-restore не делаем. */
+bool dsp_control_consume_manual_source_change(void);
 esp_err_t dsp_control_set_bass(int32_t value);
 esp_err_t dsp_control_set_treble(int32_t value);
 esp_err_t dsp_control_set_boost(int32_t value);

@@ -369,9 +369,10 @@ static esp_err_t dsp_map_get_handler(httpd_req_t *req) {
 
     /* Source — новый формат */
     {
-        cJSON *o = cJSON_AddObjectToObject(p, "source");
+                cJSON *o = cJSON_AddObjectToObject(p, "source");
         cJSON_AddNumberToObject(o, "addr", m.source.addr);
         cJSON_AddNumberToObject(o, "count", m.source.count);
+        cJSON_AddNumberToObject(o, "airplay_index", m.source.airplay_index);
         cJSON *vals = cJSON_AddArrayToObject(o, "values");
         cJSON *lbls = cJSON_AddArrayToObject(o, "labels");
         for (int i = 0; i < m.source.count && i < DSP_ENUM_MAX_VALUES; i++) {
@@ -410,10 +411,13 @@ static esp_err_t dsp_map_post_handler(httpd_req_t *req) {
     dsp_map_t m = dsp_control_get_map();
 
     /* Source — новый формат */
-    cJSON *src = cJSON_GetObjectItem(in, "source");
+        cJSON *src = cJSON_GetObjectItem(in, "source");
     if (src) {
         cJSON *a = cJSON_GetObjectItem(src, "addr");
         if (a && cJSON_IsNumber(a)) m.source.addr = (uint16_t)a->valueint;
+
+        cJSON *ai = cJSON_GetObjectItem(src, "airplay_index");
+        if (ai && cJSON_IsNumber(ai)) m.source.airplay_index = (int8_t)ai->valueint;
 
         cJSON *vals = cJSON_GetObjectItem(src, "values");
         cJSON *lbls = cJSON_GetObjectItem(src, "labels");

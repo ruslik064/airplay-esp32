@@ -24,8 +24,13 @@ typedef struct {
     bool (*is_airplay_active)(void);
 } ui_transport_ops_t;
 
+/* Колбэк «забыть Wi-Fi и перезагрузиться». Реализуется в main.c,
+ * потому что settings.h лежит в main/. */
+typedef void (*ui_forget_wifi_fn_t)(void);
+
 esp_err_t ui_manager_init(ui_wifi_state_fn_t wifi_fn,
-                          const ui_transport_ops_t *ops);
+                          const ui_transport_ops_t *ops,
+                          ui_forget_wifi_fn_t forget_wifi_fn);
 /* Вызывается из IR-колбэка */
 void ui_on_ir(uint32_t code, bool is_repeat);
 
