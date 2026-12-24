@@ -664,6 +664,180 @@ function resetMap() {
 /* ========================================================
  *  CUSTOM CONTROLS (web only)
  * ======================================================== */
+
+/* ========================================================
+ *  LOUDNESS frequency response (approximation)
+ * ======================================================== */
+function ld_eval1stOrder(b0, b1, a1, w) {
+  const cosW = Math.cos(w);
+  const sinW = -Math.sin(w);
+  const numRe = b0 + b1 * cosW;
+  const numIm = b1 * sinW;
+  const denRe = 1.0 - a1 * cosW;
+  const denIm = -a1 * sinW;
+  const denMag2 = denRe * denRe + denIm * denIm;
+  return {
+    re: (numRe * denRe + numIm * denIm) / denMag2,
+    im: (numIm * denRe - numRe * denIm) / denMag2
+  };
+}
+
+function ld_getLPFCoeffs(fc, fs) {
+  if (fc <= 0) return { b0: 0, b1: 0, a1: 0 };
+  const x = Math.exp(-2 * Math.PI * fc / fs);
+  return { b0: 1.0 - x, b1: 0.0, a1: x };
+}
+
+function ld_getHPFCoeffs(fc, fs) {
+  if (fc >= fs / 2) return { b0: 0, b1: 0, a1: 0 };
+  const x = Math.exp(-2 * Math.PI * fc / fs);
+  return { b0: x, b1: -x, a1: x };
+}
+
+function ld_magDB(freq, V, lpf, levelLow, hpf, levelHi, fs) {
+  const w = 2 * Math.PI * freq / fs;
+  const H_lp = ld_eval1stOrder(lpf.b0, lpf.b1, lpf.a1, w);
+  const H_hp = ld_eval1stOrder(hpf.b0, hpf.b1, hpf.a1, w);
+
+  /* Мультипликативная модель из standalone-кода */
+  const boostRe = 1.0 + (1.0 - V) * (levelLow * H_lp.re + levelHi * H_hp.re);
+  const boostIm =          (1.0 - V) * (levelLow * H_lp.im + levelHi * H_hp.im);
+
+  const re = V * boostRe;
+  const im = V * boostIm;
+  const mag = Math.sqrt(re * re + im * im);
+  return 20 * Math.log10(Math.max(mag, 1e-12));
+}
+
+function ld_drawGraph(canvas, params) {
+  const { bass_pct, treble_pct, lp_freq, hp_freq, volDB, fs } = params;
+  const ctx = canvas.getContext('2d');
+  const dpr = window.devicePixelRatio || 1;
+  const rect = canvas.getBoundingClientRect();
+  if (rect.width === 0 || rect.height === 0) return;
+
+  canvas.width  = rect.width  * dpr;
+  canvas.height = rect.height * dpr;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+  const W = rect.width, H = rect.height;
+  const pad = { top: 12, right: 14, bottom: 24, left: 50 };
+  const plotW = W - pad.left - pad.right;
+  const plotH = H - pad.top - pad.bottom;
+
+  const lpf = ld_getLPFCoeffs(lp_freq, fs);
+  const hpf = ld_getHPFCoeffs(hp_freq, fs);
+  const levelLow = 0.5 + 2.0 * (bass_pct   / 100.0);
+  const levelHi  = 0.5 + 2.0 * (treble_pct / 100.0);
+  const V = Math.pow(10, volDB / 20);
+
+  const fMin = 5, fMax = 20000;
+  const logMin = Math.log10(fMin), logMax = Math.log10(fMax);
+
+  const ref1k = ld_magDB(1000, V, lpf, levelLow, hpf, levelHi, fs);
+
+  /* Y-ось: жёстко 0..+20 dB */
+  const axisMin = 0, axisMax = 12;
+  const dbToY = db => {
+    const clamped = Math.max(axisMin, Math.min(axisMax, db));
+    return pad.top + ((axisMax - clamped) / (axisMax - axisMin)) * plotH;
+  };
+  const fToX  = f  => pad.left + ((Math.log10(f) - logMin) / (logMax - logMin)) * plotW;
+
+  /* Фон */
+  ctx.clearRect(0, 0, W, H);
+  ctx.fillStyle = '#0d0f12';
+  ctx.fillRect(pad.left, pad.top, plotW, plotH);
+
+  /* Горизонтальная сетка Y: шаг 4 дБ */
+  ctx.font = '10px -apple-system, system-ui, sans-serif';
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'middle';
+  const stepDB = 4;
+  for (let db = axisMin; db <= axisMax; db += stepDB) {
+    const y = dbToY(db);
+    ctx.strokeStyle = db === 0 ? '#7f1d1d' : '#1e232b';
+    ctx.lineWidth = db === 0 ? 1.5 : 1;
+    ctx.setLineDash(db === 0 ? [4, 3] : []);
+    ctx.beginPath();
+    ctx.moveTo(pad.left, y);
+    ctx.lineTo(pad.left + plotW, y);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = db === 0 ? '#c08497' : '#7b8494';
+    ctx.fillText((db > 0 ? '+' : '') + db + ' dB', pad.left - 6, y);
+  }
+
+  /* Вертикальная сетка частот */
+    const gridFreqs = [5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000];
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'top';
+  gridFreqs.forEach(f => {
+    const x = fToX(f);
+        const major = [20, 100, 1000, 10000].includes(f);
+    ctx.strokeStyle = major ? '#2f3640' : '#1a1e25';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(x, pad.top);
+    ctx.lineTo(x, pad.top + plotH);
+    ctx.stroke();
+    ctx.fillStyle = major ? '#9aa4b2' : '#65707f';
+    ctx.fillText(f >= 1000 ? (f / 1000) + 'k' : String(f), x, pad.top + plotH + 4);
+  });
+
+  /* Реперы: 1 kHz (красный), LP freq (бирюзовый), HP freq (бирюзовый) */
+  ctx.setLineDash([3, 3]);
+  const x1k = fToX(1000);
+  ctx.strokeStyle = '#7f1d1d';
+  ctx.beginPath(); ctx.moveTo(x1k, pad.top); ctx.lineTo(x1k, pad.top + plotH); ctx.stroke();
+
+  if (lp_freq >= fMin && lp_freq <= fMax) {
+    const xlp = fToX(lp_freq);
+    ctx.strokeStyle = '#0e7490';
+    ctx.beginPath(); ctx.moveTo(xlp, pad.top); ctx.lineTo(xlp, pad.top + plotH); ctx.stroke();
+  }
+  if (hp_freq >= fMin && hp_freq <= fMax) {
+    const xhp = fToX(hp_freq);
+    ctx.strokeStyle = '#0e7490';
+    ctx.beginPath(); ctx.moveTo(xhp, pad.top); ctx.lineTo(xhp, pad.top + plotH); ctx.stroke();
+  }
+  ctx.setLineDash([]);
+
+  /* Заливка под кривой (только участок в пределах 0..20 дБ) */
+  ctx.beginPath();
+  ctx.moveTo(fToX(fMin), pad.top + plotH);
+  const N = 360;
+  for (let i = 0; i <= N; i++) {
+    const f  = Math.pow(10, logMin + (i / N) * (logMax - logMin));
+    const db = ld_magDB(f, V, lpf, levelLow, hpf, levelHi, fs) - ref1k;
+    ctx.lineTo(fToX(f), dbToY(db));
+  }
+  ctx.lineTo(fToX(fMax), pad.top + plotH);
+  ctx.closePath();
+  const grad = ctx.createLinearGradient(0, pad.top, 0, pad.top + plotH);
+  grad.addColorStop(0, 'rgba(96, 165, 250, 0.45)');
+  grad.addColorStop(1, 'rgba(96, 165, 250, 0.04)');
+  ctx.fillStyle = grad;
+  ctx.fill();
+
+  /* Линия кривой */
+  ctx.beginPath();
+  for (let i = 0; i <= N; i++) {
+    const f  = Math.pow(10, logMin + (i / N) * (logMax - logMin));
+    const db = ld_magDB(f, V, lpf, levelLow, hpf, levelHi, fs) - ref1k;
+    const x = fToX(f), y = dbToY(db);
+    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  }
+  ctx.strokeStyle = '#60a5fa';
+  ctx.lineWidth = 2.2;
+  ctx.lineJoin = 'round';
+  ctx.stroke();
+
+  /* Рамка */
+  ctx.strokeStyle = '#2c323b';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(pad.left, pad.top, plotW, plotH);
+}
 var customList = [];
 var customEditIdx = -1;
 
@@ -779,13 +953,36 @@ function customRender() {
     card.appendChild(head);
 
     /* === Value row(s) === */
-    if (c.block_type === 3) {
-      /* Loudness L&H — 5 ползунков */
-      card.appendChild(makeLoudnessRow(idx, c, 'Bass',   'bass_pct',   c.bass_pct,   0,    100,  1,   '%'));
-      card.appendChild(makeLoudnessRow(idx, c, 'Treble', 'treble_pct', c.treble_pct, 0,    100,  1,   '%'));
-      card.appendChild(makeLoudnessRow(idx, c, 'LP Hz',  'lp_freq',    c.lp_freq,    0,    60,   1,   ' Hz'));
-      card.appendChild(makeLoudnessRow(idx, c, 'HP Hz',  'hp_freq',    c.hp_freq,    7000, 20000,100, ' Hz'));
-      card.appendChild(makeLoudnessRow(idx, c, 'Slew',   'slew_rate',  c.slew_rate,  1,    23,   1,   ''));
+        if (c.block_type === 3) {
+      /* Loudness L&H — 5 ползунков + график АЧХ + preview volume */
+      const graphParams = {
+        bass_pct:   c.bass_pct,
+        treble_pct: c.treble_pct,
+        lp_freq:    c.lp_freq,
+        hp_freq:    c.hp_freq,
+        slew_rate:  c.slew_rate,
+        volDB:      -20,
+        fs:         sampleRate,
+      };
+      let graphCanvas = null;
+      const redraw = function() {
+        if (graphCanvas) ld_drawGraph(graphCanvas, graphParams);
+      };
+
+      card.appendChild(makeLoudnessRow(idx, c, 'Bass',   'bass_pct',   c.bass_pct,   0,    100,  1,   '%', graphParams, redraw));
+      card.appendChild(makeLoudnessRow(idx, c, 'Treble', 'treble_pct', c.treble_pct, 0,    100,  1,   '%', graphParams, redraw));
+      card.appendChild(makeLoudnessRow(idx, c, 'LP Hz',  'lp_freq',    c.lp_freq,    0,    60,   1,   ' Hz', graphParams, redraw));
+      card.appendChild(makeLoudnessRow(idx, c, 'HP Hz',  'hp_freq',    c.hp_freq,    7000, 20000,100, ' Hz', graphParams, redraw));
+      card.appendChild(makeLoudnessRow(idx, c, 'Slew',   'slew_rate',  c.slew_rate,  1,    23,   1,   '', graphParams, redraw));
+
+      const graphArea = makeLoudnessGraphArea(graphParams);
+      /* canvas — child графа, найти его для redraw */
+      const cv = graphArea.querySelector('canvas');
+      if (cv) {
+        graphCanvas = cv;
+        cv._ldParams = graphParams;
+      }
+      card.appendChild(graphArea);
     } else if (c.type === 0) {
       /* Toggle */
       var cb = document.createElement('input');
@@ -858,39 +1055,107 @@ function fmtRangeValue(c, dspVal) {
   return String(Math.round(dspVal));
 }
 
-function makeLoudnessRow(idx, c, label, field, curVal, min, max, step, unit) {
+function makeLoudnessRow(idx, c, label, field, curVal, min, max, step, unit,
+                         graphParams, onGraphUpdate) {
   const row = document.createElement('div');
   row.style.cssText = 'display:flex;align-items:center;gap:10px';
+
   const lbl = document.createElement('span');
   lbl.style.cssText = 'color:#aaa;font-size:11px;min-width:60px';
   lbl.textContent = label;
+
   const sl = document.createElement('input');
   sl.type = 'range';
   sl.min = min; sl.max = max; sl.step = step;
   sl.value = curVal;
   sl.style.cssText = 'flex:1;min-width:120px';
+
   const sv = document.createElement('span');
-  sv.style.cssText = 'color:#fff;font-family:monospace;min-width:60px;text-align:right;font-size:13px';
+  sv.style.cssText =
+    'color:#fff;font-family:monospace;min-width:60px;text-align:right;font-size:13px';
   sv.textContent = Math.round(curVal) + unit;
-  sl.oninput = function() { sv.textContent = Math.round(+sl.value) + unit; };
+
+  sl.oninput = function() {
+    sv.textContent = Math.round(+sl.value) + unit;
+    if (graphParams) {
+      graphParams[field] = +sl.value;      /* оптимистично — для графика */
+      if (onGraphUpdate) onGraphUpdate();
+    }
+  };
+
   sl.onchange = function() {
-    /* отправить все 5 текущих + изменённое */
     const payload = {
-      action: 'set_loudness',
-      idx: idx,
-      bass_pct:   c.bass_pct,
-      treble_pct: c.treble_pct,
-      lp_freq:    c.lp_freq,
-      hp_freq:    c.hp_freq,
-      slew_rate:  c.slew_rate,
+      action:     'set_loudness',
+      idx:        idx,
+      bass_pct:   graphParams ? graphParams.bass_pct   : c.bass_pct,
+      treble_pct: graphParams ? graphParams.treble_pct : c.treble_pct,
+      lp_freq:    graphParams ? graphParams.lp_freq    : c.lp_freq,
+      hp_freq:    graphParams ? graphParams.hp_freq    : c.hp_freq,
+      slew_rate:  graphParams ? graphParams.slew_rate  : c.slew_rate,
     };
     payload[field] = +sl.value;
     dspPost('/api/dsp/custom', payload).then(customLoad);
   };
+
   row.appendChild(lbl);
   row.appendChild(sl);
   row.appendChild(sv);
   return row;
+}
+
+function makeLoudnessGraphArea(graphParams) {
+  const wrap = document.createElement('div');
+  wrap.style.cssText =
+    'margin-top:10px;padding-top:10px;border-top:1px solid #333;' +
+    'display:flex;flex-direction:column;gap:8px';
+
+  /* Volume (preview, local only) */
+  const volRow = document.createElement('div');
+  volRow.style.cssText = 'display:flex;align-items:center;gap:10px';
+
+  const volLbl = document.createElement('span');
+  volLbl.style.cssText = 'color:#aaa;font-size:11px;min-width:110px';
+  volLbl.textContent = 'Уровень громкости (preview)';
+
+  const volSl = document.createElement('input');
+  volSl.type = 'range';
+  volSl.min = -60; volSl.max = 0; volSl.step = 1;
+  volSl.value = graphParams.volDB;
+  volSl.style.cssText = 'flex:1;min-width:120px';
+
+  const volVal = document.createElement('span');
+  volVal.style.cssText =
+    'color:#60a5fa;font-family:monospace;font-weight:600;' +
+    'min-width:64px;text-align:right;font-size:13px';
+  volVal.textContent = graphParams.volDB + ' dB';
+
+  volRow.appendChild(volLbl);
+  volRow.appendChild(volSl);
+  volRow.appendChild(volVal);
+  wrap.appendChild(volRow);
+
+  /* Canvas */
+  const canvas = document.createElement('canvas');
+  canvas.style.cssText =
+    'width:100%;height:200px;background:#0d0f12;' +
+    'border:1px solid #2c323b;border-radius:6px;display:block';
+  wrap.appendChild(canvas);
+
+  /* Listeners */
+  volSl.oninput = function() {
+    graphParams.volDB = +volSl.value;
+    volVal.textContent = volSl.value + ' dB';
+    ld_drawGraph(canvas, graphParams);
+  };
+
+  /* Первый рендер */
+  requestAnimationFrame(function() { ld_drawGraph(canvas, graphParams); });
+  setTimeout(function() { ld_drawGraph(canvas, graphParams); }, 300);
+
+  /* Храним canvas и params для перерисовки при открытии <details> */
+  canvas._ldParams = graphParams;
+
+  return wrap;
 }
 
 function customNewForm() {
@@ -1183,6 +1448,17 @@ window.resetMap      = resetMap;
 window.srcAdd        = srcAdd;
 window.srcDel        = srcDel;
 window.customNewForm = customNewForm;
+
+/* Перерисовать все Loudness-графики, когда <details> открывают/закрывают */
+document.querySelectorAll('details.card').forEach(function(d){
+  d.addEventListener('toggle', function(){
+    requestAnimationFrame(function(){
+      document.querySelectorAll('canvas').forEach(function(cv){
+        if (cv._ldParams) ld_drawGraph(cv, cv._ldParams);
+      });
+    });
+  });
+});
 })();
 </script>
 </body>
