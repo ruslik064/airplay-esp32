@@ -922,12 +922,22 @@ function customRender() {
     meta.textContent = '0x' + c.addr.toString(16).toUpperCase();
     head.appendChild(meta);
 
-    var blkBadge = document.createElement('span');
+        var blkBadge = document.createElement('span');
     blkBadge.style.cssText =
       'font-size:11px;padding:2px 6px;border-radius:4px;' +
       'background:#2d3d5d;color:#9db6ff';
     blkBadge.textContent = blockName(c.block_type);
     head.appendChild(blkBadge);
+
+    if (c.invert === 1) {
+      var invBadge = document.createElement('span');
+      invBadge.style.cssText =
+        'font-size:11px;font-family:monospace;padding:2px 6px;' +
+        'border-radius:4px;background:#4a3520;color:#ffb86c';
+      invBadge.textContent = 'INV';
+      invBadge.title = 'Inverted: 0↔1 (logical ON sends 0 to DSP)';
+      head.appendChild(invBadge);
+    }
 
     var spacer = document.createElement('span'); spacer.style.flex = '1';
     head.appendChild(spacer);
@@ -1160,9 +1170,9 @@ function makeLoudnessGraphArea(graphParams) {
 
 function customNewForm() {
   customEditIdx = -1;
-  customShowForm({
+    customShowForm({
     label:'', block_type:0, type:0, addr:0xFFFF, format:0, write_mode:0,
-    ui_unit:0, count:1,
+    ui_unit:0, count:1, invert:0,
     value:0, value2:0, min:0, max:1, step:1, min2:0, max2:1, step2:1,
     bass_pct:0, treble_pct:0, lp_freq:0, hp_freq:7000, slew_rate:1,
     sel_vals:[], sel_labels:[]
@@ -1292,10 +1302,25 @@ function customShowForm(c) {
     sub.style.cssText = 'display:flex;flex-direction:column;gap:8px;margin-top:6px';
     typeBox.appendChild(sub);
 
-    function renderTypeSpecific() {
+        function renderTypeSpecific() {
       sub.innerHTML = '';
       var t = +fType.value;
-      if (t === 0) return;
+      if (t === 0) {
+        /* Toggle: опция Invert (0↔1) */
+        var invWrap = document.createElement('label');
+        invWrap.style.cssText =
+          'display:flex;align-items:center;gap:8px;color:#aaa;font-size:12px;cursor:pointer';
+        var invCb = document.createElement('input');
+        invCb.type = 'checkbox';
+        invCb.setAttribute('data-role', 'invert');
+        invCb.checked = (c.invert === 1);
+        invCb.style.cssText = 'width:16px;height:16px';
+        invWrap.appendChild(invCb);
+        invWrap.appendChild(document.createTextNode(
+          'Invert (logical ON sends 0 to DSP, OFF sends 1)'));
+        sub.appendChild(invWrap);
+        return;
+      }
       if (t === 1) {
         addNumRow(sub, 'Min (UI)',  dspToUi(c, c.min));
         addNumRow(sub, 'Max (UI)',  dspToUi(c, c.max));
@@ -1396,8 +1421,12 @@ function customShowForm(c) {
       ctrl.count      = cn  ? +cn.value  : 1;
       ctrl.type       = tp  ? +tp.value  : 0;
 
-      var t = ctrl.type;
-      if (t === 1) {
+            var t = ctrl.type;
+      ctrl.invert = 0;
+      if (t === 0) {
+        var invEl = typeBox.querySelector('[data-role="invert"]');
+        ctrl.invert = (invEl && invEl.checked) ? 1 : 0;
+      } else if (t === 1) {
         var nums = typeBox.querySelectorAll('[data-role="type_specific"] input[type=number]');
         ctrl.min  = uiToDsp(ctrl, parseFloat(nums[0].value) || 0);
         ctrl.max  = uiToDsp(ctrl, parseFloat(nums[1].value) || 0);

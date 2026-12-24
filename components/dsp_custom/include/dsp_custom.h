@@ -57,7 +57,8 @@ typedef struct {
     uint8_t  write_mode;                     /* dsp_custom_write_mode_t */
     uint8_t  ui_unit;                        /* dsp_custom_ui_unit_t */
     uint8_t  count;                          /* 1 = single, 2 = dual */
-
+    uint8_t  invert;                         /* 1 = для Toggle писать в DSP 1-value (0↔1) */
+    
     float    value;                          /* DSP-единицы */
     float    value2;                         /* для dual */
     float    min, max, step;                 /* DSP-единицы */

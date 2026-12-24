@@ -223,7 +223,15 @@ static esp_err_t write_ctrl(const dsp_custom_ctrl_t *c) {
     if (c->format == DSP_CUSTOM_FMT_S8_24_X2) {
         return write_dual(c->addr, c->value, c->value2);
     }
-    return write_value(c->addr, c->value, c->format, c->write_mode);
+
+    /* Invert для Toggle: в NVS храним логическое (0=OFF, 1=ON),
+     * в DSP пишем инвертированное. Применяем только к Toggle (type 0);
+     * для Range/Select поле invert игнорируется. */
+    float val = c->value;
+    if (c->invert && c->type == DSP_CUSTOM_TYPE_TOGGLE) {
+        val = (val != 0.0f) ? 0.0f : 1.0f;
+    }
+    return write_value(c->addr, val, c->format, c->write_mode);
 }
 
 /* ---------- API ---------- */
@@ -273,9 +281,12 @@ esp_err_t dsp_custom_add(const dsp_custom_ctrl_t *ctrl, uint8_t *out_idx) {
         return ESP_ERR_NO_MEM;
     }
     uint8_t idx = s_store.count;
-    s_store.ctrls[idx] = *ctrl;
+        s_store.ctrls[idx] = *ctrl;
     if (s_store.ctrls[idx].block_type == DSP_CUSTOM_BLOCK_LOUDNESS_LH) {
         clamp_loudness(&s_store.ctrls[idx]);
+    }
+    if (s_store.ctrls[idx].type != DSP_CUSTOM_TYPE_TOGGLE) {
+        s_store.ctrls[idx].invert = 0;    /* invert только для Toggle */
     }
     reset_value_to_default(&s_store.ctrls[idx]);
     s_store.count++;
@@ -296,9 +307,12 @@ esp_err_t dsp_custom_update(uint8_t idx, const dsp_custom_ctrl_t *ctrl) {
         xSemaphoreGive(s_lock);
         return ESP_ERR_INVALID_ARG;
     }
-    s_store.ctrls[idx] = *ctrl;
+        s_store.ctrls[idx] = *ctrl;
     if (s_store.ctrls[idx].block_type == DSP_CUSTOM_BLOCK_LOUDNESS_LH) {
         clamp_loudness(&s_store.ctrls[idx]);
+    }
+    if (s_store.ctrls[idx].type != DSP_CUSTOM_TYPE_TOGGLE) {
+        s_store.ctrls[idx].invert = 0;
     }
     reset_value_to_default(&s_store.ctrls[idx]);
     nvs_save_custom();

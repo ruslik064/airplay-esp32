@@ -233,6 +233,7 @@ static void add_custom_ctrl_to_json(cJSON *o, const dsp_custom_ctrl_t *c, uint8_
     cJSON_AddNumberToObject(o, "write_mode", c->write_mode);
     cJSON_AddNumberToObject(o, "ui_unit",    c->ui_unit);
     cJSON_AddNumberToObject(o, "count",      c->count);
+    cJSON_AddNumberToObject(o, "invert",     c->invert);
 
     cJSON_AddNumberToObject(o, "value",  (double)c->value);
     cJSON_AddNumberToObject(o, "value2", (double)c->value2);
@@ -272,7 +273,8 @@ static void parse_custom_ctrl_from_json(const cJSON *o, dsp_custom_ctrl_t *c) {
     if ((v = cJSON_GetObjectItem(o, "write_mode")) && cJSON_IsNumber(v)) c->write_mode = (uint8_t)v->valueint;
     if ((v = cJSON_GetObjectItem(o, "ui_unit"))    && cJSON_IsNumber(v)) c->ui_unit    = (uint8_t)v->valueint;
     if ((v = cJSON_GetObjectItem(o, "count"))      && cJSON_IsNumber(v)) c->count      = (uint8_t)v->valueint;
-
+    if ((v = cJSON_GetObjectItem(o, "invert"))     && cJSON_IsNumber(v)) c->invert     = (uint8_t)v->valueint;
+    
     if ((v = cJSON_GetObjectItem(o, "min"))   && cJSON_IsNumber(v)) c->min   = (float)v->valuedouble;
     if ((v = cJSON_GetObjectItem(o, "max"))   && cJSON_IsNumber(v)) c->max   = (float)v->valuedouble;
     if ((v = cJSON_GetObjectItem(o, "step"))  && cJSON_IsNumber(v)) c->step  = (float)v->valuedouble;
