@@ -99,6 +99,17 @@
     <i>Example Bass (5 presets, DSP 1..5 → UI −2..+2):</i>
     <code>Count=5, DSP min=1, Label min=−2</code>.
   </p>
+    <div style='display:flex;gap:10px;align-items:center;margin:14px 0 4px;flex-wrap:wrap'>
+    <label style='color:#aaa;font-size:12px'>Sample rate (Hz):</label>
+    <input type='number' id='sample-rate' min='8000' max='192000' step='100'
+           style='padding:6px;background:#222;color:#fff;border:1px solid #444;
+                  border-radius:6px;font:13px monospace;width:100px'
+           value='48000'>
+    <span id='sample-rate-msg' style='font-size:11px;color:#888'></span>
+  </div>
+  <p class='hint' style='font-size:11px;color:#888;margin:0 0 8px'>
+    Used for ms ↔ samples conversion (Delay) and Loudness IIR coefficients.
+  </p>
   <div class='card' style='margin:0 0 12px'>
   <h3 style='color:#fff;margin:0 0 8px'>Source (Input List)</h3>
     <p class='hint' style='font-size:11px;color:#888;margin:0 0 8px'>
@@ -319,6 +330,42 @@ document.getElementById('source-select').addEventListener('change', function(e){
 ['boost','loudness','mute'].forEach(function(id){
   document.getElementById(id).addEventListener('change', function(e){
     dspPost('/api/dsp/params', {[id]: e.target.checked ? 1 : 0}).then(loadParams);
+  });
+});
+
+/* === Sample rate === */
+let sampleRate = 48000;
+
+function sampleRateLoad() {
+  dspGet('/api/dsp/samplerate').then(function(r){
+    if (r && r.success && typeof r.rate === 'number') {
+      sampleRate = r.rate;
+      const inp = document.getElementById('sample-rate');
+      if (inp) inp.value = sampleRate;
+      const msg = document.getElementById('sample-rate-msg');
+      if (msg) msg.textContent = '';
+    }
+  }).catch(console.error);
+}
+
+document.getElementById('sample-rate').addEventListener('change', function(e){
+  let v = parseInt(e.target.value, 10);
+  if (isNaN(v) || v < 8000 || v > 192000) {
+    document.getElementById('sample-rate-msg').textContent = '8k..192k';
+    document.getElementById('sample-rate-msg').style.color = '#f85149';
+    return;
+  }
+  dspPost('/api/dsp/samplerate', {rate: v}).then(function(r){
+    const msg = document.getElementById('sample-rate-msg');
+    if (r.success) {
+      sampleRate = r.rate;
+      msg.textContent = '✓ Saved';
+      msg.style.color = '#3fb950';
+      setTimeout(function(){ msg.textContent = ''; }, 2000);
+    } else {
+      msg.textContent = '✗ ' + (r.error || 'Failed');
+      msg.style.color = '#f85149';
+    }
   });
 });
 
@@ -615,67 +662,171 @@ function resetMap() {
 }
 
 /* ========================================================
- *  CUSTOM CONTROLS
+ *  CUSTOM CONTROLS (web only)
  * ======================================================== */
 var customList = [];
 var customEditIdx = -1;
 
+/* Пресеты блоков SigmaStudio */
+var BLOCK_PRESETS = {
+  0: { name:'DC Input',        fmt:0, wm:0, unit:0, cnt:1, defMin:0,    defMax:1,   defStep:1   },
+  1: { name:'Gain (8.24)',     fmt:1, wm:0, unit:1, cnt:1, defMin:-30,  defMax:12,  defStep:0.5 },
+  2: { name:'Delay (ms)',      fmt:0, wm:0, unit:2, cnt:1, defMin:0,    defMax:1000,defStep:0.1 },
+  3: { name:'Loudness L&H',    fmt:2, wm:1, unit:3, cnt:2 }, /* 5 полей, см. customShowForm */
+  4: { name:'Custom',          fmt:0, wm:0, unit:0, cnt:1, defMin:0,    defMax:1,   defStep:1   },
+};
+
+function dspGetJ(u) { return fetch(u,{cache:'no-store'}).then(function(r){ return r.json(); }); }
 function customLoad() {
-  dspGet('/api/dsp/custom').then(function(r) {
+  dspGetJ('/api/dsp/custom').then(function(r){
     customList = r.controls || [];
     customRender();
   }).catch(console.error);
 }
 
+function blockName(b) { return (BLOCK_PRESETS[b] && BLOCK_PRESETS[b].name) || 'Custom'; }
+function typeName(t)  { return t === 0 ? 'Toggle' : t === 1 ? 'Range' : 'Select'; }
+function unitName(u)  { return ['int','dB','ms','%'][u] || '?'; }
+
+/* === Конвертации === */
+function linToDb(l) { return 20 * Math.log10(l); }
+function dbToLin(d) { return Math.pow(10, d / 20); }
+function samplesToMs(s) { return s * 1000.0 / sampleRate; }
+function msToSamples(ms) { return Math.round(ms * sampleRate / 1000.0); }
+
+/* ui_value -> dsp_value и обратно (для Range) */
+function uiToDsp(c, uiVal) {
+  if (c.ui_unit === 1) return dbToLin(uiVal);       /* dB -> linear */
+  if (c.ui_unit === 2) return msToSamples(uiVal);   /* ms -> samples */
+  return uiVal;
+}
+function dspToUi(c, dspVal) {
+  if (c.ui_unit === 1) return linToDb(dspVal);
+  if (c.ui_unit === 2) return samplesToMs(dspVal);
+  return dspVal;
+}
+function fmtUiUnit(c, val) {
+  if (c.ui_unit === 1) return (val >= 0 ? '+' : '') + val.toFixed(1) + ' dB';
+  if (c.ui_unit === 2) return val.toFixed(2) + ' ms (' + Math.round(dspToUi(c, 0) || 0) + ')' /* placeholder, заменим ниже */;
+  if (c.ui_unit === 3) return val.toFixed(0) + '%';
+  return String(val);
+}
+
+/* === Карточка контрола === */
 function customRender() {
   var box = document.getElementById('custom-list');
   if (!box) return;
   box.innerHTML = '';
 
+  if (customList.length === 0) {
+    var empty = document.createElement('div');
+    empty.style.cssText = 'color:#888;font-size:12px;padding:8px 0';
+    empty.textContent = 'No custom controls yet. Click "+ Add Control".';
+    box.appendChild(empty);
+    return;
+  }
+
   customList.forEach(function(c, idx) {
-    var row = document.createElement('div');
-    row.style.cssText =
-      'display:flex;flex-wrap:wrap;align-items:center;gap:8px;'
-      + 'padding:8px 10px;border-radius:6px;background:#1a1a1a;'
-      + 'border:1px solid #333';
+    var card = document.createElement('div');
+    card.style.cssText =
+      'padding:10px 12px;border-radius:8px;background:#1a1a1a;' +
+      'border:1px solid #333;display:flex;flex-direction:column;gap:8px';
+
+    /* Header */
+    var head = document.createElement('div');
+    head.style.cssText = 'display:flex;flex-wrap:wrap;align-items:center;gap:8px';
 
     var lbl = document.createElement('span');
-    lbl.style.cssText = 'color:#fff;font-weight:600;min-width:120px';
-    lbl.textContent = c.label + '  ';
-    var addrSpan = document.createElement('span');
-    addrSpan.style.cssText = 'color:#888;font-size:11px;font-family:monospace';
-    addrSpan.textContent = '0x' + c.addr.toString(16).toUpperCase()
-                         + ' [' + c.type + ']';
-    lbl.appendChild(addrSpan);
-    row.appendChild(lbl);
+    lbl.style.cssText = 'color:#fff;font-weight:600;font-size:14px';
+    lbl.textContent = c.label || '(unnamed)';
+    head.appendChild(lbl);
 
-    if (c.type === 0) {
+    var meta = document.createElement('span');
+    meta.style.cssText =
+      'color:#888;font-size:11px;font-family:monospace;' +
+      'padding:2px 6px;border-radius:4px;background:#222';
+    meta.textContent = '0x' + c.addr.toString(16).toUpperCase();
+    head.appendChild(meta);
+
+    var blkBadge = document.createElement('span');
+    blkBadge.style.cssText =
+      'font-size:11px;padding:2px 6px;border-radius:4px;' +
+      'background:#2d3d5d;color:#9db6ff';
+    blkBadge.textContent = blockName(c.block_type);
+    head.appendChild(blkBadge);
+
+    var spacer = document.createElement('span'); spacer.style.flex = '1';
+    head.appendChild(spacer);
+
+    var editBtn = document.createElement('button');
+    editBtn.type = 'button'; editBtn.textContent = 'Edit';
+    editBtn.style.cssText =
+      'padding:4px 10px;background:#2196f3;color:#fff;border:0;' +
+      'border-radius:4px;cursor:pointer;font-size:12px';
+    editBtn.onclick = function(){ customEditForm(idx); };
+    head.appendChild(editBtn);
+
+    var delBtn = document.createElement('button');
+    delBtn.type = 'button'; delBtn.textContent = 'Delete';
+    delBtn.style.cssText =
+      'padding:4px 10px;background:#e53935;color:#fff;border:0;' +
+      'border-radius:4px;cursor:pointer;font-size:12px';
+    delBtn.onclick = function(){
+      if (!confirm('Delete "' + (c.label || 'control') + '"?')) return;
+      dspPost('/api/dsp/custom', {action:'remove', idx:idx}).then(customLoad);
+    };
+    head.appendChild(delBtn);
+    card.appendChild(head);
+
+    /* === Value row(s) === */
+    if (c.block_type === 3) {
+      /* Loudness L&H — 5 ползунков */
+      card.appendChild(makeLoudnessRow(idx, c, 'Bass',   'bass_pct',   c.bass_pct,   0,    100,  1,   '%'));
+      card.appendChild(makeLoudnessRow(idx, c, 'Treble', 'treble_pct', c.treble_pct, 0,    100,  1,   '%'));
+      card.appendChild(makeLoudnessRow(idx, c, 'LP Hz',  'lp_freq',    c.lp_freq,    0,    60,   1,   ' Hz'));
+      card.appendChild(makeLoudnessRow(idx, c, 'HP Hz',  'hp_freq',    c.hp_freq,    7000, 20000,100, ' Hz'));
+      card.appendChild(makeLoudnessRow(idx, c, 'Slew',   'slew_rate',  c.slew_rate,  1,    23,   1,   ''));
+    } else if (c.type === 0) {
+      /* Toggle */
       var cb = document.createElement('input');
-      cb.type = 'checkbox';
-      cb.checked = c.value !== 0;
-      cb.style.cssText = 'width:18px;height:18px';
+      cb.type = 'checkbox'; cb.checked = c.value !== 0;
+      cb.style.cssText = 'width:20px;height:20px;cursor:pointer';
       cb.onchange = function() {
-        dspPost('/api/dsp/custom', {action:'set', idx:idx, value: cb.checked ? 1 : 0}).then(customLoad);
+        dspPost('/api/dsp/custom', {action:'set', idx:idx, value: cb.checked ? 1 : 0})
+          .then(customLoad);
       };
-      row.appendChild(cb);
+      card.appendChild(cb);
     } else if (c.type === 1) {
+      /* Range */
+      var row = document.createElement('div');
+      row.style.cssText = 'display:flex;align-items:center;gap:10px';
       var sl = document.createElement('input');
       sl.type = 'range';
-      sl.min = c.min; sl.max = c.max; sl.step = c.step || 1;
-      sl.value = c.value;
-      sl.style.cssText = 'flex:1;min-width:100px';
+      sl.min = dspToUi(c, c.min); sl.max = dspToUi(c, c.max);
+      sl.step = (c.ui_unit === 1) ? 0.1 : (c.ui_unit === 2) ? 0.1 : c.step;
+      sl.value = dspToUi(c, c.value);
+      sl.style.cssText = 'flex:1;min-width:120px';
       var sv = document.createElement('span');
-      sv.style.cssText = 'color:#fff;font-family:monospace;min-width:40px;text-align:right';
-      sv.textContent = c.value;
-      sl.oninput = function() { sv.textContent = sl.value; };
+      sv.style.cssText =
+        'color:#fff;font-family:monospace;min-width:120px;text-align:right;font-size:13px';
+      sv.textContent = fmtRangeValue(c, c.value);
+      sl.oninput = function() {
+        sv.textContent = fmtRangeValue(c, uiToDsp(c, +sl.value));
+      };
       sl.onchange = function() {
-        dspPost('/api/dsp/custom', {action:'set', idx:idx, value: +sl.value}).then(customLoad);
+        dspPost('/api/dsp/custom',
+                {action:'set', idx:idx, value: uiToDsp(c, +sl.value)})
+          .then(customLoad);
       };
       row.appendChild(sl);
       row.appendChild(sv);
+      card.appendChild(row);
     } else if (c.type === 2) {
+      /* Select */
       var sel = document.createElement('select');
-      sel.style.cssText = 'padding:4px;background:#222;color:#fff;border:1px solid #444;border-radius:4px;font:12px monospace;flex:1;min-width:100px';
+      sel.style.cssText =
+        'padding:6px 8px;background:#222;color:#fff;border:1px solid #444;' +
+        'border-radius:6px;font:13px monospace;flex:1;min-width:120px';
       for (var i = 0; i < c.count; i++) {
         var opt = document.createElement('option');
         opt.value = c.sel_vals[i];
@@ -684,144 +835,319 @@ function customRender() {
         sel.appendChild(opt);
       }
       sel.onchange = function() {
-        dspPost('/api/dsp/custom', {action:'set', idx:idx, value: +sel.value}).then(customLoad);
+        dspPost('/api/dsp/custom',
+                {action:'set', idx:idx, value: +sel.value}).then(customLoad);
       };
-      row.appendChild(sel);
+      card.appendChild(sel);
     }
 
-    var editBtn = document.createElement('button');
-    editBtn.type = 'button';
-    editBtn.textContent = '✎';
-    editBtn.title = 'Edit';
-    editBtn.style.cssText = 'padding:4px 10px;background:#2196f3;color:#fff;border:0;border-radius:4px;cursor:pointer';
-    editBtn.onclick = function(){ customEditForm(idx); };
-    row.appendChild(editBtn);
-
-    var delBtn = document.createElement('button');
-    delBtn.type = 'button';
-    delBtn.textContent = '✖';
-    delBtn.title = 'Delete';
-    delBtn.style.cssText = 'padding:4px 10px;background:#e53935;color:#fff;border:0;border-radius:4px;cursor:pointer';
-    delBtn.onclick = function(){
-      if (!confirm('Delete "' + c.label + '"?')) return;
-      dspPost('/api/dsp/custom', {action:'remove', idx:idx}).then(customLoad);
-    };
-    row.appendChild(delBtn);
-
-    box.appendChild(row);
+    box.appendChild(card);
   });
+}
+
+function fmtRangeValue(c, dspVal) {
+  if (c.ui_unit === 1) {
+    const db = linToDb(dspVal);
+    return (db >= 0 ? '+' : '') + db.toFixed(1) + ' dB';
+  }
+  if (c.ui_unit === 2) {
+    const ms = samplesToMs(dspVal);
+    return ms.toFixed(2) + ' ms (' + Math.round(dspVal) + ' samples)';
+  }
+  if (c.ui_unit === 3) return dspVal.toFixed(0) + '%';
+  return String(Math.round(dspVal));
+}
+
+function makeLoudnessRow(idx, c, label, field, curVal, min, max, step, unit) {
+  const row = document.createElement('div');
+  row.style.cssText = 'display:flex;align-items:center;gap:10px';
+  const lbl = document.createElement('span');
+  lbl.style.cssText = 'color:#aaa;font-size:11px;min-width:60px';
+  lbl.textContent = label;
+  const sl = document.createElement('input');
+  sl.type = 'range';
+  sl.min = min; sl.max = max; sl.step = step;
+  sl.value = curVal;
+  sl.style.cssText = 'flex:1;min-width:120px';
+  const sv = document.createElement('span');
+  sv.style.cssText = 'color:#fff;font-family:monospace;min-width:60px;text-align:right;font-size:13px';
+  sv.textContent = Math.round(curVal) + unit;
+  sl.oninput = function() { sv.textContent = Math.round(+sl.value) + unit; };
+  sl.onchange = function() {
+    /* отправить все 5 текущих + изменённое */
+    const payload = {
+      action: 'set_loudness',
+      idx: idx,
+      bass_pct:   c.bass_pct,
+      treble_pct: c.treble_pct,
+      lp_freq:    c.lp_freq,
+      hp_freq:    c.hp_freq,
+      slew_rate:  c.slew_rate,
+    };
+    payload[field] = +sl.value;
+    dspPost('/api/dsp/custom', payload).then(customLoad);
+  };
+  row.appendChild(lbl);
+  row.appendChild(sl);
+  row.appendChild(sv);
+  return row;
 }
 
 function customNewForm() {
   customEditIdx = -1;
-  customShowForm({label:'', type:0, addr:0xFFFF, min:0, max:1, step:1, count:0, sel_vals:[], sel_labels:[]});
+  customShowForm({
+    label:'', block_type:0, type:0, addr:0xFFFF, format:0, write_mode:0,
+    ui_unit:0, count:1,
+    value:0, value2:0, min:0, max:1, step:1, min2:0, max2:1, step2:1,
+    bass_pct:0, treble_pct:0, lp_freq:0, hp_freq:7000, slew_rate:1,
+    sel_vals:[], sel_labels:[]
+  });
 }
 function customEditForm(idx) {
   customEditIdx = idx;
   customShowForm(customList[idx]);
 }
+
 function customShowForm(c) {
   var ed = document.getElementById('custom-editor');
   ed.style.display = 'block';
+  ed.style.cssText =
+    'display:block;margin-top:14px;padding:14px;' +
+    'border-radius:8px;background:#1a1a1a;border:1px solid #444';
   ed.innerHTML = '';
 
-  function field(labelText, inputEl) {
-    var row = document.createElement('div');
-    row.style.cssText = 'display:flex;gap:8px;align-items:center;margin-bottom:6px';
-    var lbl = document.createElement('label');
-    lbl.style.cssText = 'color:#aaa;font-size:12px;min-width:80px';
-    lbl.textContent = labelText;
-    row.appendChild(lbl);
-    row.appendChild(inputEl);
-    ed.appendChild(row);
-    return inputEl;
-  }
   function mkInput(type, value, width) {
     var i = document.createElement('input');
     i.type = type; i.value = value;
     i.style.cssText =
-      'padding:6px;background:#222;color:#fff;border:1px solid #444;'
-      + 'border-radius:4px;font:12px monospace;width:' + (width||'120px');
+      'padding:6px;background:#222;color:#fff;border:1px solid #444;' +
+      'border-radius:6px;font:12px monospace;width:' + (width||'160px');
     return i;
   }
-
-  var fLabel = field('Label', mkInput('text', c.label, '200px'));
-  var fType = field('Type', (function(){
+  function mkSelect(options, current) {
     var s = document.createElement('select');
-    s.style.cssText = 'padding:6px;background:#222;color:#fff;border:1px solid #444;border-radius:4px;font:12px monospace';
-    [['0','Toggle'],['1','Range'],['2','Select']].forEach(function(t){
-      var o = document.createElement('option');
-      o.value = t[0]; o.text = t[1];
-      if (+t[0] === c.type) o.selected = true;
-      s.appendChild(o);
+    s.style.cssText =
+      'padding:6px;background:#222;color:#fff;border:1px solid #444;' +
+      'border-radius:6px;font:12px monospace';
+    options.forEach(function(o){
+      var opt = document.createElement('option');
+      opt.value = o[0]; opt.text = o[1];
+      if (+o[0] === current) opt.selected = true;
+      s.appendChild(opt);
     });
     return s;
-  })());
-  var fAddr = field('Address', mkInput('text', '0x' + c.addr.toString(16).toUpperCase(), '80px'));
+  }
+  function makeRow(labelText, inputEl) {
+    var r = document.createElement('div');
+    r.style.cssText = 'display:flex;gap:10px;align-items:center;margin-bottom:6px';
+    var l = document.createElement('label');
+    l.style.cssText = 'color:#aaa;font-size:12px;min-width:110px';
+    l.textContent = labelText;
+    r.appendChild(l);
+    r.appendChild(inputEl);
+    return r;
+  }
+
+  var fLabel = mkInput('text', c.label, '220px');
+  var fBlock = mkSelect([
+    ['0','DC Input'],
+    ['1','Gain (8.24)'],
+    ['2','Delay (ms)'],
+    ['3','Loudness L&H (5 params)'],
+    ['4','Custom']
+  ], c.block_type);
+  var fAddr = mkInput('text', '0x' + (c.addr===0xFFFF?'FFFF':c.addr.toString(16).toUpperCase()), '90px');
+
+  ed.appendChild(makeRow('Label', fLabel));
+  ed.appendChild(makeRow('Block type', fBlock));
+  ed.appendChild(makeRow('Address', fAddr));
 
   var typeBox = document.createElement('div');
-  typeBox.style.cssText = 'margin-top:8px;padding:8px;border-left:2px solid #444';
+  typeBox.style.cssText =
+    'margin-top:10px;padding:10px;border-left:2px solid #444;' +
+    'display:flex;flex-direction:column;gap:8px';
   ed.appendChild(typeBox);
 
-  function renderTypeFields() {
+  function addNumRow(box, label, val) {
+    var wrap = document.createElement('div');
+    wrap.style.cssText = 'display:flex;gap:10px;align-items:center';
+    var l = document.createElement('label');
+    l.style.cssText = 'color:#aaa;font-size:12px;min-width:110px';
+    l.textContent = label;
+    wrap.appendChild(l);
+    wrap.appendChild(mkInput('number', val, '110px'));
+    box.appendChild(wrap);
+  }
+
+  /* Поля, зависящие от block_type */
+  function renderBlockFields() {
     typeBox.innerHTML = '';
-    var t = +fType.value;
-    if (t === 1) {
-      typeBox.appendChild(field('Min', mkInput('number', c.min, '80px')));
-      typeBox.appendChild(field('Max', mkInput('number', c.max, '80px')));
-      typeBox.appendChild(field('Step', mkInput('number', c.step || 1, '80px')));
-    } else if (t === 2) {
-      var cnt = c.count || 1;
-      var rows = document.createElement('div');
-      rows.id = 'custom-sel-rows';
-      typeBox.appendChild(rows);
-      var addBtn = document.createElement('button');
-      addBtn.type = 'button';
-      addBtn.textContent = '+ Option';
-      addBtn.style.cssText = 'padding:4px 10px;background:#444;color:#fff;border:0;border-radius:4px;cursor:pointer;margin-top:4px';
-      addBtn.onclick = function() {
-        if (rows.children.length >= 6) return;
-        addSelRow('', 0);
-      };
-      typeBox.appendChild(addBtn);
-      for (var i = 0; i < cnt; i++) addSelRow(c.sel_labels[i] || '', c.sel_vals[i] || 0);
-      function addSelRow(lbl, val) {
-        var r = document.createElement('div');
-        r.style.cssText = 'display:flex;gap:6px;margin-bottom:4px';
-        var li = mkInput('text', lbl, '120px'); li.placeholder = 'Label';
-        var vi = mkInput('number', val, '60px');
-        r.appendChild(li); r.appendChild(vi);
-        rows.appendChild(r);
+    var bt = +fBlock.value;
+
+    if (bt === 3) {
+      /* Loudness: 5 полей */
+      addNumRow(typeBox, 'Bass (%)',     c.bass_pct);
+      addNumRow(typeBox, 'Treble (%)',   c.treble_pct);
+      addNumRow(typeBox, 'LP Freq (Hz)', c.lp_freq);
+      addNumRow(typeBox, 'HP Freq (Hz)', c.hp_freq);
+      addNumRow(typeBox, 'Slew Rate',    c.slew_rate);
+      /* Format / Write mode / UI unit / Count фиксированы для Loudness */
+      return;
+    }
+
+    /* Для остальных — Format / Write mode / UI unit / Count */
+    var fFmt = mkSelect([['0','BE int'],['1','8.24'],['2','8.24 ×2 (safeload)']], c.format);
+    var fWM  = mkSelect([['0','Write'],['1','Safeload']], c.write_mode);
+    var fUnit= mkSelect([['0','int'],['1','dB'],['2','ms'],['3','%']], c.ui_unit);
+    var fCnt = mkSelect([['1','1 (single)'],['2','2 (dual)']], c.count);
+
+    var fmtWrap = makeRow('Format', fFmt);
+    var wmWrap  = makeRow('Write mode', fWM);
+    var unitWrap= makeRow('UI unit', fUnit);
+    var cntWrap = makeRow('Count', fCnt);
+    typeBox.appendChild(fmtWrap);
+    typeBox.appendChild(wmWrap);
+    typeBox.appendChild(unitWrap);
+    typeBox.appendChild(cntWrap);
+
+    fFmt.dataset.role = 'format';
+    fWM.dataset.role  = 'write_mode';
+    fUnit.dataset.role= 'ui_unit';
+    fCnt.dataset.role = 'count';
+
+    /* Type (Toggle/Range/Select) */
+    var fType = mkSelect([['0','Toggle'],['1','Range'],['2','Select']], c.type);
+    var typeWrap = makeRow('Control', fType);
+    typeBox.appendChild(typeWrap);
+    fType.dataset.role = 'type';
+
+    /* Type-specific поля */
+    var sub = document.createElement('div');
+    sub.dataset.role = 'type_specific';
+    sub.style.cssText = 'display:flex;flex-direction:column;gap:8px;margin-top:6px';
+    typeBox.appendChild(sub);
+
+    function renderTypeSpecific() {
+      sub.innerHTML = '';
+      var t = +fType.value;
+      if (t === 0) return;
+      if (t === 1) {
+        addNumRow(sub, 'Min (UI)',  dspToUi(c, c.min));
+        addNumRow(sub, 'Max (UI)',  dspToUi(c, c.max));
+        addNumRow(sub, 'Step',      c.step);
+      } else if (t === 2) {
+        var rows = document.createElement('div');
+        rows.dataset.role = 'sel_rows';
+        sub.appendChild(rows);
+        var addBtn = document.createElement('button');
+        addBtn.type = 'button'; addBtn.textContent = '+ Option';
+        addBtn.style.cssText =
+          'padding:4px 10px;background:#444;color:#fff;border:0;' +
+          'border-radius:4px;cursor:pointer;margin-top:4px;width:fit-content';
+        addBtn.onclick = function(){ if (rows.children.length < 6) addSelRow('', 0); };
+        sub.appendChild(addBtn);
+        for (var i = 0; i < Math.max(1, c.count); i++) {
+          addSelRow(c.sel_labels[i] || '', c.sel_vals[i] || 0);
+        }
+        function addSelRow(lbl, val) {
+          var r = document.createElement('div');
+          r.style.cssText = 'display:flex;gap:6px;margin-bottom:4px';
+          var li = mkInput('text', lbl, '140px'); li.placeholder = 'Label';
+          var vi = mkInput('number', val, '90px');
+          r.appendChild(li); r.appendChild(vi);
+          rows.appendChild(r);
+        }
       }
     }
-  }
-  renderTypeFields();
-  fType.onchange = renderTypeFields;
+    renderTypeSpecific();
+    fType.onchange = renderTypeSpecific;
 
+    /* Пресет-автозаполнение */
+    fBlock.onchange = function(){
+      renderBlockFields();
+      var bt = +fBlock.value;
+      if (bt === 4) return; /* Custom — всё вручную */
+      var p = BLOCK_PRESETS[bt];
+      if (!p) return;
+      var fmt = typeBox.querySelector('[data-role="format"]');
+      var wm  = typeBox.querySelector('[data-role="write_mode"]');
+      var un  = typeBox.querySelector('[data-role="ui_unit"]');
+      var cn  = typeBox.querySelector('[data-role="count"]');
+      if (fmt) fmt.value = p.fmt;
+      if (wm)  wm.value  = p.wm;
+      if (un)  un.value  = p.unit;
+      if (cn)  cn.value  = p.cnt;
+    };
+  }
+  renderBlockFields();
+  fBlock.onchange = function(){
+    renderBlockFields();
+    var bt = +fBlock.value;
+    if (bt === 4) return;
+    var p = BLOCK_PRESETS[bt];
+    if (!p) return;
+    var fmt = typeBox.querySelector('[data-role="format"]');
+    var wm  = typeBox.querySelector('[data-role="write_mode"]');
+    var un  = typeBox.querySelector('[data-role="ui_unit"]');
+    var cn  = typeBox.querySelector('[data-role="count"]');
+    if (fmt) fmt.value = p.fmt;
+    if (wm)  wm.value  = p.wm;
+    if (un)  un.value  = p.unit;
+    if (cn)  cn.value  = p.cnt;
+  };
+
+  /* Действия */
   var actions = document.createElement('div');
-  actions.style.cssText = 'margin-top:12px;display:flex;gap:8px';
+  actions.style.cssText = 'margin-top:14px;display:flex;gap:8px';
   var saveBtn = document.createElement('button');
-  saveBtn.type = 'button';
-  saveBtn.className = 'btn btn-primary';
+  saveBtn.type = 'button'; saveBtn.className = 'btn btn-primary';
   saveBtn.textContent = 'Save';
   saveBtn.onclick = function() {
-    var addrStr = fAddr.value.trim();
-    var addr = parseAddr(addrStr);
-    var ctrl = { label: fLabel.value.trim(), type: +fType.value, addr: addr };
-    if (ctrl.type === 1) {
+    var bt = +fBlock.value;
+    var ctrl = {
+      label: fLabel.value.trim(),
+      block_type: bt,
+      addr: parseAddr(fAddr.value),
+    };
+
+    if (bt === 3) {
+      /* Loudness */
       var inputs = typeBox.querySelectorAll('input[type=number]');
-      ctrl.min = parseInt(inputs[0].value, 10) || 0;
-      ctrl.max = parseInt(inputs[1].value, 10) || 0;
-      ctrl.step = parseInt(inputs[2].value, 10) || 1;
-    } else if (ctrl.type === 2) {
-      var rows = typeBox.querySelectorAll('#custom-sel-rows > div');
-      ctrl.sel_labels = []; ctrl.sel_vals = [];
-      rows.forEach(function(r) {
-        var ins = r.querySelectorAll('input');
-        ctrl.sel_labels.push(ins[0].value.trim());
-        ctrl.sel_vals.push(parseInt(ins[1].value, 10) || 0);
-      });
+      ctrl.bass_pct   = parseFloat(inputs[0].value) || 0;
+      ctrl.treble_pct = parseFloat(inputs[1].value) || 0;
+      ctrl.lp_freq    = parseFloat(inputs[2].value) || 0;
+      ctrl.hp_freq    = parseFloat(inputs[3].value) || 7000;
+      ctrl.slew_rate  = parseFloat(inputs[4].value) || 1;
+      ctrl.format = 2; ctrl.write_mode = 1; ctrl.ui_unit = 3; ctrl.count = 2;
+    } else {
+      var fmt = typeBox.querySelector('[data-role="format"]');
+      var wm  = typeBox.querySelector('[data-role="write_mode"]');
+      var un  = typeBox.querySelector('[data-role="ui_unit"]');
+      var cn  = typeBox.querySelector('[data-role="count"]');
+      var tp  = typeBox.querySelector('[data-role="type"]');
+      ctrl.format     = fmt ? +fmt.value : 0;
+      ctrl.write_mode = wm  ? +wm.value  : 0;
+      ctrl.ui_unit    = un  ? +un.value  : 0;
+      ctrl.count      = cn  ? +cn.value  : 1;
+      ctrl.type       = tp  ? +tp.value  : 0;
+
+      var t = ctrl.type;
+      if (t === 1) {
+        var nums = typeBox.querySelectorAll('[data-role="type_specific"] input[type=number]');
+        ctrl.min  = uiToDsp(ctrl, parseFloat(nums[0].value) || 0);
+        ctrl.max  = uiToDsp(ctrl, parseFloat(nums[1].value) || 0);
+        ctrl.step = parseFloat(nums[2].value) || 1;
+      } else if (t === 2) {
+        var rows = typeBox.querySelectorAll('[data-role="sel_rows"] > div');
+        ctrl.sel_labels = []; ctrl.sel_vals = [];
+        rows.forEach(function(r){
+          var ins = r.querySelectorAll('input');
+          ctrl.sel_labels.push(ins[0].value.trim());
+          ctrl.sel_vals.push(parseFloat(ins[1].value) || 0);
+        });
+      }
     }
+
     var payload = (customEditIdx >= 0)
       ? {action:'update', idx:customEditIdx, ctrl:ctrl}
       : {action:'add', ctrl:ctrl};
@@ -831,8 +1157,7 @@ function customShowForm(c) {
     });
   };
   var cancelBtn = document.createElement('button');
-  cancelBtn.type = 'button';
-  cancelBtn.className = 'btn btn-secondary';
+  cancelBtn.type = 'button'; cancelBtn.className = 'btn btn-secondary';
   cancelBtn.textContent = 'Cancel';
   cancelBtn.onclick = function(){ ed.style.display = 'none'; };
   actions.appendChild(saveBtn);
@@ -850,6 +1175,7 @@ loadParams();
 loadMap();
 setInterval(loadParams, 3000);
 
+sampleRateLoad();
 customLoad();
 
 window.saveMap       = saveMap;

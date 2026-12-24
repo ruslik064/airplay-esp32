@@ -226,18 +226,34 @@ static void register_uri(httpd_uri_t *uri) {
 static void add_custom_ctrl_to_json(cJSON *o, const dsp_custom_ctrl_t *c, uint8_t idx) {
     cJSON_AddNumberToObject(o, "idx", idx);
     cJSON_AddStringToObject(o, "label", c->label);
-    cJSON_AddNumberToObject(o, "type",  c->type);
-    cJSON_AddNumberToObject(o, "addr",  c->addr);
-    cJSON_AddNumberToObject(o, "value", c->value);
-    cJSON_AddNumberToObject(o, "min",   c->min);
-    cJSON_AddNumberToObject(o, "max",   c->max);
-    cJSON_AddNumberToObject(o, "step",  c->step);
-    cJSON_AddNumberToObject(o, "count", c->count);
-    if (c->type == DSP_CUSTOM_SELECT) {
+    cJSON_AddNumberToObject(o, "block_type", c->block_type);
+    cJSON_AddNumberToObject(o, "type",       c->type);
+    cJSON_AddNumberToObject(o, "addr",       c->addr);
+    cJSON_AddNumberToObject(o, "format",     c->format);
+    cJSON_AddNumberToObject(o, "write_mode", c->write_mode);
+    cJSON_AddNumberToObject(o, "ui_unit",    c->ui_unit);
+    cJSON_AddNumberToObject(o, "count",      c->count);
+
+    cJSON_AddNumberToObject(o, "value",  (double)c->value);
+    cJSON_AddNumberToObject(o, "value2", (double)c->value2);
+    cJSON_AddNumberToObject(o, "min",    (double)c->min);
+    cJSON_AddNumberToObject(o, "max",    (double)c->max);
+    cJSON_AddNumberToObject(o, "step",   (double)c->step);
+    cJSON_AddNumberToObject(o, "min2",   (double)c->min2);
+    cJSON_AddNumberToObject(o, "max2",   (double)c->max2);
+    cJSON_AddNumberToObject(o, "step2",  (double)c->step2);
+
+    cJSON_AddNumberToObject(o, "bass_pct",   (double)c->bass_pct);
+    cJSON_AddNumberToObject(o, "treble_pct", (double)c->treble_pct);
+    cJSON_AddNumberToObject(o, "lp_freq",    (double)c->lp_freq);
+    cJSON_AddNumberToObject(o, "hp_freq",    (double)c->hp_freq);
+    cJSON_AddNumberToObject(o, "slew_rate",  (double)c->slew_rate);
+
+    if (c->type == DSP_CUSTOM_TYPE_SELECT) {
         cJSON *vals = cJSON_AddArrayToObject(o, "sel_vals");
         cJSON *lbls = cJSON_AddArrayToObject(o, "sel_labels");
         for (int i = 0; i < c->count && i < DSP_CUSTOM_MAX_OPTIONS; i++) {
-            cJSON_AddItemToArray(vals, cJSON_CreateNumber(c->sel_vals[i]));
+            cJSON_AddItemToArray(vals, cJSON_CreateNumber((double)c->sel_vals[i]));
             cJSON_AddItemToArray(lbls, cJSON_CreateString(c->sel_labels[i]));
         }
     }
@@ -249,22 +265,28 @@ static void parse_custom_ctrl_from_json(const cJSON *o, dsp_custom_ctrl_t *c) {
     if ((v = cJSON_GetObjectItem(o, "label")) && cJSON_IsString(v)) {
         snprintf(c->label, sizeof(c->label), "%s", v->valuestring);
     }
-    if ((v = cJSON_GetObjectItem(o, "type")) && cJSON_IsNumber(v)) {
-        c->type = (uint8_t)v->valueint;
-    }
-    if ((v = cJSON_GetObjectItem(o, "addr")) && cJSON_IsNumber(v)) {
-        c->addr = (uint16_t)v->valueint;
-    }
-    if ((v = cJSON_GetObjectItem(o, "min")) && cJSON_IsNumber(v)) {
-        c->min = (int32_t)v->valueint;
-    }
-    if ((v = cJSON_GetObjectItem(o, "max")) && cJSON_IsNumber(v)) {
-        c->max = (int32_t)v->valueint;
-    }
-    if ((v = cJSON_GetObjectItem(o, "step")) && cJSON_IsNumber(v)) {
-        c->step = (int32_t)v->valueint;
-    }
-    if (c->type == DSP_CUSTOM_SELECT) {
+    if ((v = cJSON_GetObjectItem(o, "block_type")) && cJSON_IsNumber(v)) c->block_type = (uint8_t)v->valueint;
+    if ((v = cJSON_GetObjectItem(o, "type"))       && cJSON_IsNumber(v)) c->type       = (uint8_t)v->valueint;
+    if ((v = cJSON_GetObjectItem(o, "addr"))       && cJSON_IsNumber(v)) c->addr       = (uint16_t)v->valueint;
+    if ((v = cJSON_GetObjectItem(o, "format"))     && cJSON_IsNumber(v)) c->format     = (uint8_t)v->valueint;
+    if ((v = cJSON_GetObjectItem(o, "write_mode")) && cJSON_IsNumber(v)) c->write_mode = (uint8_t)v->valueint;
+    if ((v = cJSON_GetObjectItem(o, "ui_unit"))    && cJSON_IsNumber(v)) c->ui_unit    = (uint8_t)v->valueint;
+    if ((v = cJSON_GetObjectItem(o, "count"))      && cJSON_IsNumber(v)) c->count      = (uint8_t)v->valueint;
+
+    if ((v = cJSON_GetObjectItem(o, "min"))   && cJSON_IsNumber(v)) c->min   = (float)v->valuedouble;
+    if ((v = cJSON_GetObjectItem(o, "max"))   && cJSON_IsNumber(v)) c->max   = (float)v->valuedouble;
+    if ((v = cJSON_GetObjectItem(o, "step"))  && cJSON_IsNumber(v)) c->step  = (float)v->valuedouble;
+    if ((v = cJSON_GetObjectItem(o, "min2"))  && cJSON_IsNumber(v)) c->min2  = (float)v->valuedouble;
+    if ((v = cJSON_GetObjectItem(o, "max2"))  && cJSON_IsNumber(v)) c->max2  = (float)v->valuedouble;
+    if ((v = cJSON_GetObjectItem(o, "step2")) && cJSON_IsNumber(v)) c->step2 = (float)v->valuedouble;
+
+    if ((v = cJSON_GetObjectItem(o, "bass_pct"))   && cJSON_IsNumber(v)) c->bass_pct   = (float)v->valuedouble;
+    if ((v = cJSON_GetObjectItem(o, "treble_pct")) && cJSON_IsNumber(v)) c->treble_pct = (float)v->valuedouble;
+    if ((v = cJSON_GetObjectItem(o, "lp_freq"))    && cJSON_IsNumber(v)) c->lp_freq    = (float)v->valuedouble;
+    if ((v = cJSON_GetObjectItem(o, "hp_freq"))    && cJSON_IsNumber(v)) c->hp_freq    = (float)v->valuedouble;
+    if ((v = cJSON_GetObjectItem(o, "slew_rate"))  && cJSON_IsNumber(v)) c->slew_rate  = (float)v->valuedouble;
+
+    if (c->type == DSP_CUSTOM_TYPE_SELECT) {
         cJSON *vals = cJSON_GetObjectItem(o, "sel_vals");
         cJSON *lbls = cJSON_GetObjectItem(o, "sel_labels");
         if (cJSON_IsArray(vals) && cJSON_IsArray(lbls)) {
@@ -274,7 +296,7 @@ static void parse_custom_ctrl_from_json(const cJSON *o, dsp_custom_ctrl_t *c) {
             for (int i = 0; i < n; i++) {
                 cJSON *sv = cJSON_GetArrayItem(vals, i);
                 cJSON *sl = cJSON_GetArrayItem(lbls, i);
-                c->sel_vals[i] = cJSON_IsNumber(sv) ? sv->valueint : 0;
+                c->sel_vals[i] = cJSON_IsNumber(sv) ? (float)sv->valuedouble : 0.0f;
                 if (cJSON_IsString(sl) && sl->valuestring) {
                     snprintf(c->sel_labels[i], sizeof(c->sel_labels[i]),
                              "%s", sl->valuestring);
@@ -323,10 +345,7 @@ static esp_err_t dsp_custom_post_handler(httpd_req_t *req) {
     if (strcmp(action, "add") == 0) {
         dsp_custom_ctrl_t c;
         cJSON *co = cJSON_GetObjectItem(in, "ctrl");
-        if (co) {
-            parse_custom_ctrl_from_json(co, &c);
-            err = dsp_custom_add(&c, NULL);
-        }
+        if (co) { parse_custom_ctrl_from_json(co, &c); err = dsp_custom_add(&c, NULL); }
     } else if (strcmp(action, "update") == 0) {
         cJSON *idx = cJSON_GetObjectItem(in, "idx");
         cJSON *co  = cJSON_GetObjectItem(in, "ctrl");
@@ -337,15 +356,36 @@ static esp_err_t dsp_custom_post_handler(httpd_req_t *req) {
         }
     } else if (strcmp(action, "remove") == 0) {
         cJSON *idx = cJSON_GetObjectItem(in, "idx");
-        if (idx && cJSON_IsNumber(idx)) {
-            err = dsp_custom_remove((uint8_t)idx->valueint);
-        }
+        if (idx && cJSON_IsNumber(idx)) err = dsp_custom_remove((uint8_t)idx->valueint);
     } else if (strcmp(action, "set") == 0) {
         cJSON *idx = cJSON_GetObjectItem(in, "idx");
         cJSON *val = cJSON_GetObjectItem(in, "value");
         if (idx && cJSON_IsNumber(idx) && val && cJSON_IsNumber(val)) {
-            err = dsp_custom_set_value((uint8_t)idx->valueint,
-                                       (int32_t)val->valueint);
+            err = dsp_custom_set_value((uint8_t)idx->valueint, (float)val->valuedouble);
+        }
+    } else if (strcmp(action, "set_dual") == 0) {
+        cJSON *idx = cJSON_GetObjectItem(in, "idx");
+        cJSON *v1  = cJSON_GetObjectItem(in, "value");
+        cJSON *v2  = cJSON_GetObjectItem(in, "value2");
+        if (idx && cJSON_IsNumber(idx) && v1 && cJSON_IsNumber(v1) && v2 && cJSON_IsNumber(v2)) {
+            err = dsp_custom_set_dual((uint8_t)idx->valueint,
+                                      (float)v1->valuedouble,
+                                      (float)v2->valuedouble);
+        }
+    } else if (strcmp(action, "set_loudness") == 0) {
+        cJSON *idx = cJSON_GetObjectItem(in, "idx");
+        cJSON *b   = cJSON_GetObjectItem(in, "bass_pct");
+        cJSON *t   = cJSON_GetObjectItem(in, "treble_pct");
+        cJSON *lp  = cJSON_GetObjectItem(in, "lp_freq");
+        cJSON *hp  = cJSON_GetObjectItem(in, "hp_freq");
+        cJSON *sw  = cJSON_GetObjectItem(in, "slew_rate");
+        if (idx && cJSON_IsNumber(idx) && b && t && lp && hp && sw) {
+            err = dsp_custom_set_loudness((uint8_t)idx->valueint,
+                                          (float)b->valuedouble,
+                                          (float)t->valuedouble,
+                                          (float)lp->valuedouble,
+                                          (float)hp->valuedouble,
+                                          (float)sw->valuedouble);
         }
     }
     cJSON_Delete(in);
@@ -353,6 +393,41 @@ static esp_err_t dsp_custom_post_handler(httpd_req_t *req) {
     cJSON *resp = cJSON_CreateObject();
     cJSON_AddBoolToObject(resp, "success", err == ESP_OK);
     if (err != ESP_OK) cJSON_AddStringToObject(resp, "error", esp_err_to_name(err));
+    char *s = cJSON_PrintUnformatted(resp);
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_sendstr(req, s);
+    free(s); cJSON_Delete(resp);
+    return ESP_OK;
+}
+
+static esp_err_t dsp_samplerate_get_handler(httpd_req_t *req) {
+    cJSON *j = cJSON_CreateObject();
+    cJSON_AddNumberToObject(j, "rate", dsp_custom_get_sample_rate());
+    cJSON_AddBoolToObject(j, "success", true);
+    char *s = cJSON_PrintUnformatted(j);
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    httpd_resp_sendstr(req, s);
+    free(s); cJSON_Delete(j);
+    return ESP_OK;
+}
+
+static esp_err_t dsp_samplerate_post_handler(httpd_req_t *req) {
+    char *body = recv_body(req, 128);
+    if (!body) { httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "No body"); return ESP_FAIL; }
+    cJSON *in = cJSON_Parse(body); free(body);
+    if (!in) { httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Bad JSON"); return ESP_FAIL; }
+    cJSON *r = cJSON_GetObjectItem(in, "rate");
+    esp_err_t err = ESP_ERR_INVALID_ARG;
+    if (r && cJSON_IsNumber(r)) {
+        err = dsp_custom_set_sample_rate((int32_t)r->valueint);
+    }
+    cJSON_Delete(in);
+
+    cJSON *resp = cJSON_CreateObject();
+    cJSON_AddBoolToObject(resp, "success", err == ESP_OK);
+    if (err == ESP_OK) cJSON_AddNumberToObject(resp, "rate", dsp_custom_get_sample_rate());
+    else cJSON_AddStringToObject(resp, "error", esp_err_to_name(err));
     char *s = cJSON_PrintUnformatted(resp);
     httpd_resp_set_type(req, "application/json");
     httpd_resp_sendstr(req, s);
@@ -3710,7 +3785,7 @@ esp_err_t web_server_start(uint16_t port) {
   // Slots are allocated up front and httpd_register_uri_handler failures are
   // unchecked, so an undercount silently drops whatever registers last, which
   // is log_stream's /ws/logs. Keep these in step with the handlers below.
-  config.max_uri_handlers = 57; // 37 here + /ws/logs, plus 5 spare
+  config.max_uri_handlers = 60; // 37 here + /ws/logs, plus 5 spare
 #ifdef CONFIG_SENDSPIN_ENABLE
   config.max_uri_handlers += 5; // /sendspin + mode get/post + unpair + reset
   // The Sendspin server holds its WebSocket open for as long as the speaker
@@ -3993,6 +4068,12 @@ esp_err_t web_server_start(uint16_t port) {
   register_uri(&u_custom_get);
   register_uri(&u_custom_post);
 
+  httpd_uri_t u_srate_get  = {.uri="/api/dsp/samplerate", .method=HTTP_GET,
+                              .handler=dsp_samplerate_get_handler};
+  httpd_uri_t u_srate_post = {.uri="/api/dsp/samplerate", .method=HTTP_POST,
+                              .handler=dsp_samplerate_post_handler};
+  register_uri(&u_srate_get);
+  register_uri(&u_srate_post);
 
 
 httpd_uri_t u_map_get   = {.uri="/api/dsp/map",       .method=HTTP_GET,  .handler=dsp_map_get_handler};
