@@ -53,6 +53,18 @@ static void nvs_save_blob(const char *key, const void *in, size_t sz) {
     nvs_commit(h);
     nvs_close(h);
 }
+/* ---------- Инверсия для toggle ---------- */
+/* Применяется только если count==2 && min==0 (toggle). Для range (bass,
+ * treble) invert игнорируется — там значение 0..4 может случайно совпасть
+ * с 0/1, и инверсия испортит звук. */
+static inline int32_t toggle_apply_invert(const dsp_param_t *p, int32_t v) {
+    if (p->invert && p->count == 2 && p->min == 0) {
+        if (v == 0) return 1;
+        if (v == 1) return 0;
+    }
+    return v;
+}
+
 
 /* ---------- SPI ---------- */
 static esp_err_t write_param(uint16_t addr, int32_t value) {
@@ -78,9 +90,9 @@ static void apply_all(void) {
     }
     write_param(s_map.bass.addr,     s_vals.bass);
     write_param(s_map.treble.addr,   s_vals.treble);
-    write_param(s_map.boost.addr,    s_vals.boost);
-    write_param(s_map.loudness.addr, s_vals.loudness);
-    write_param(s_map.mute.addr,     s_vals.mute);
+    write_param(s_map.boost.addr,    toggle_apply_invert(&s_map.boost,    s_vals.boost));
+    write_param(s_map.loudness.addr, toggle_apply_invert(&s_map.loudness, s_vals.loudness));
+    write_param(s_map.mute.addr,     toggle_apply_invert(&s_map.mute,     s_vals.mute));
 }
 
 static void clamp_to_map(dsp_values_t *v, const dsp_map_t *m) {
@@ -119,6 +131,15 @@ esp_err_t dsp_control_init(void) {
         /* Валидация airplay_index: если вне диапазона — сбрасываем */
     if (s_map.source.airplay_index >= (int8_t)s_map.source.count) {
         s_map.source.airplay_index = -1;
+    }
+
+    /* Invert имеет смысл только для toggle (count==2 && min==0).
+     * Для bass/treble — принудительно 0 (если кто-то записал через API). */
+    if (s_map.bass.count != 2 || s_map.bass.min != 0) {
+        s_map.bass.invert = 0;
+    }
+    if (s_map.treble.count != 2 || s_map.treble.min != 0) {
+        s_map.treble.invert = 0;
     }
 
     if (dsp_enum_configured(&s_map.source)) {
@@ -168,10 +189,16 @@ esp_err_t dsp_control_set_map(const dsp_map_t *map) {
     if (!map) return ESP_ERR_INVALID_ARG;
     if (!s_lock) return ESP_ERR_INVALID_STATE;
 
-        xSemaphoreTake(s_lock, portMAX_DELAY);
+            xSemaphoreTake(s_lock, portMAX_DELAY);
     s_map = *map;
     if (s_map.source.airplay_index >= (int8_t)s_map.source.count) {
         s_map.source.airplay_index = -1;
+    }
+    if (s_map.bass.count != 2 || s_map.bass.min != 0) {
+        s_map.bass.invert = 0;
+    }
+    if (s_map.treble.count != 2 || s_map.treble.min != 0) {
+        s_map.treble.invert = 0;
     }
     clamp_to_map(&s_vals, &s_map);
     nvs_save_blob(NVS_KEY_MAP,  &s_map,  sizeof(s_map));
@@ -201,13 +228,17 @@ static esp_err_t set_one(int32_t *dst, int32_t value, const dsp_param_t *p) {
         return ESP_ERR_INVALID_ARG;
     }
 
-    esp_err_t r = write_param(p->addr, value);
+    /* В NVS/state храним логическое значение, в DSP — инвертированное
+     * (если p->invert). */
+    int32_t dsp_val = toggle_apply_invert(p, value);
+
+    esp_err_t r = write_param(p->addr, dsp_val);
     if (r != ESP_OK) {
         return r;
     }
 
     xSemaphoreTake(s_lock, portMAX_DELAY);
-    *dst = value;
+    *dst = value;                     /* логическое — для UI */
     nvs_save_blob(NVS_KEY_VALS, &s_vals, sizeof(s_vals));
     xSemaphoreGive(s_lock);
     return ESP_OK;

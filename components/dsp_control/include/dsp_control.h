@@ -17,6 +17,9 @@ typedef struct {
     uint8_t  count;
     int8_t   min;
     int8_t   label_min;
+    uint8_t  invert;      /* 1 = инвертировать значение при записи в DSP (0↔1).
+                           * Имеет смысл только для toggle-параметров
+                           * (count==2 && min==0). Для range игнорируется. */
 } dsp_param_t;
 
 /* Enum-параметр: source — список (label, dsp_value) с произвольными индексами */

@@ -458,13 +458,14 @@ static esp_err_t dsp_map_get_handler(httpd_req_t *req) {
         }
     }
 
-    #define ADD_MAP(field) do { \
+        #define ADD_MAP(field) do { \
         const dsp_param_t *_mp = &m.field; \
         cJSON *o = cJSON_AddObjectToObject(p, #field); \
         cJSON_AddNumberToObject(o, "addr",      _mp->addr); \
         cJSON_AddNumberToObject(o, "count",     _mp->count); \
         cJSON_AddNumberToObject(o, "min",       _mp->min); \
         cJSON_AddNumberToObject(o, "label_min", _mp->label_min); \
+        cJSON_AddNumberToObject(o, "invert",    _mp->invert); \
     } while (0)
     ADD_MAP(bass); ADD_MAP(treble); ADD_MAP(boost);
     ADD_MAP(loudness); ADD_MAP(mute);
@@ -516,17 +517,19 @@ static esp_err_t dsp_map_post_handler(httpd_req_t *req) {
         }
     }
 
-    #define READ_MAP(field) do { \
+       #define READ_MAP(field) do { \
         cJSON *o = cJSON_GetObjectItem(in, #field); \
         if (o) { \
             cJSON *a  = cJSON_GetObjectItem(o, "addr"); \
             cJSON *c  = cJSON_GetObjectItem(o, "count"); \
             cJSON *mn = cJSON_GetObjectItem(o, "min"); \
             cJSON *lm = cJSON_GetObjectItem(o, "label_min"); \
+            cJSON *iv = cJSON_GetObjectItem(o, "invert"); \
             if (a  && cJSON_IsNumber(a))  m.field.addr      = (uint16_t)a->valueint; \
             if (c  && cJSON_IsNumber(c))  m.field.count     = (uint8_t)c->valueint; \
             if (mn && cJSON_IsNumber(mn)) m.field.min       = (int8_t)mn->valueint; \
             if (lm && cJSON_IsNumber(lm)) m.field.label_min = (int8_t)lm->valueint; \
+            if (iv && cJSON_IsNumber(iv)) m.field.invert    = (uint8_t)iv->valueint; \
         } \
     } while (0)
     READ_MAP(bass); READ_MAP(treble); READ_MAP(boost);
@@ -578,7 +581,7 @@ static esp_err_t dsp_params_get_handler(httpd_req_t *req) {
         }
     }
 
-    #define ADD_VAL(field) do { \
+       #define ADD_VAL(field) do { \
         const dsp_param_t *_mp = &m.field; \
         bool _cfg = dsp_param_configured(_mp); \
         cJSON *o = cJSON_AddObjectToObject(p, #field); \
@@ -589,6 +592,7 @@ static esp_err_t dsp_params_get_handler(httpd_req_t *req) {
         cJSON_AddNumberToObject(o, "dsp_min",   _mp->min); \
         cJSON_AddNumberToObject(o, "count",     _mp->count); \
         cJSON_AddNumberToObject(o, "addr",      _mp->addr); \
+        cJSON_AddNumberToObject(o, "invert",    _mp->invert); \
     } while (0)
     ADD_VAL(bass); ADD_VAL(treble); ADD_VAL(boost);
     ADD_VAL(loudness); ADD_VAL(mute);

@@ -280,7 +280,11 @@ function setCheckboxUI(cbId, noteId, p) {
   }
   cb.disabled = false;
   cb.checked = (p.value !== 0);
-  if (note) { note.className = ''; note.textContent = ''; }
+  if (note) {
+    note.className = '';
+    note.textContent = (p.invert === 1) ? ' (INV: 0↔1)' : '';
+    note.style.color = (p.invert === 1) ? '#ffb86c' : '';
+  }
 }
 
 function loadParams() {
@@ -543,7 +547,7 @@ function renderToggleFields(r) {
   if (!box) { console.error('toggle-fields not found'); return; }
   box.innerHTML = '';
   TOGGLE_FIELDS.forEach(f => {
-    const p = r.map[f] || { addr: 0xFFFF, count: 0 };
+    const p = r.map[f] || { addr: 0xFFFF, count: 0, invert: 0 };
 
     const card = document.createElement('div');
     card.style.cssText =
@@ -560,6 +564,20 @@ function renderToggleFields(r) {
 
     card.appendChild(labeled(f.charAt(0).toUpperCase() + f.slice(1),
                              mkAddrInput('m_' + f + '_addr', p.addr)));
+
+    /* Invert checkbox */
+    const invWrap = document.createElement('label');
+    invWrap.style.cssText =
+      'display:flex;align-items:center;gap:6px;color:#aaa;font-size:11px;' +
+      'cursor:pointer;padding-bottom:4px';
+    const invCb = document.createElement('input');
+    invCb.type = 'checkbox';
+    invCb.id = 'm_' + f + '_invert';
+    invCb.checked = (p.invert === 1);
+    invCb.style.cssText = 'width:16px;height:16px';
+    invWrap.appendChild(invCb);
+    invWrap.appendChild(document.createTextNode('Invert (0↔1)'));
+    card.appendChild(invWrap);
 
     const preview = document.createElement('div');
     preview.id = 'prev_' + f;
@@ -622,13 +640,15 @@ function saveMap() {
     };
   });
 
-  TOGGLE_FIELDS.forEach(f => {
+    TOGGLE_FIELDS.forEach(f => {
     const a = parseAddr(document.getElementById('m_' + f + '_addr').value);
+    const inv = document.getElementById('m_' + f + '_invert');
     obj[f] = {
       addr:      a,
       count:     a === 0xFFFF ? 0 : 2,
       min:       0,
       label_min: 0,
+      invert:    (inv && inv.checked) ? 1 : 0,
     };
   });
 
