@@ -1,0 +1,710 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ADAU1467 Parametric EQ Manager</title>
+  <style>
+    :root {
+      --bg: #111317;
+      --panel: #191d24;
+      --panel-dark: #12151a;
+      --border: #2b323d;
+      --text: #e6edf3;
+      --muted: #8b949e;
+      --accent: #3b82f6;
+      --danger: #ef4444;
+    }
+    * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    body { margin: 0; padding: 16px; background: var(--bg); color: var(--text); }
+    .topbar {
+      max-width: 1100px; margin: 0 auto 16px auto; background: var(--panel);
+      border: 1px solid var(--border); border-radius: 10px; padding: 14px 18px;
+      display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between;
+    }
+    .topbar h1 { margin: 0; font-size: 17px; font-weight: 600; }
+    .add-form { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    input, select, button {
+      background: var(--panel-dark); color: var(--text); border: 1px solid var(--border);
+      border-radius: 6px; padding: 6px 10px; font-size: 13px;
+    }
+    input:focus, select:focus { outline: none; border-color: var(--accent); }
+    button { cursor: pointer; font-weight: 500; transition: 0.15s; }
+    button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    button.primary:hover { filter: brightness(1.1); }
+    button.danger { color: var(--danger); border-color: #3f2226; }
+    button.danger:hover { background: #2d1619; }
+    button.toggle-btn {
+      width: 28px; height: 28px; padding: 0; display: inline-flex;
+      align-items: center; justify-content: center; font-size: 12px;
+      color: var(--muted); background: #14181f;
+    }
+    button.toggle-btn:hover { color: var(--text); border-color: #444d5e; }
+
+    .eq-list { max-width: 1100px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+    .eq-card {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 16px;
+    }
+    .eq-card.collapsed { padding-bottom: 14px; }
+    .eq-header {
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+      gap: 10px; padding-bottom: 12px; border-bottom: 1px solid var(--border); margin-bottom: 14px;
+      cursor: pointer; user-select: none;
+    }
+    .eq-card.collapsed .eq-header {
+      padding-bottom: 0; border-bottom: none; margin-bottom: 0;
+    }
+    .eq-title { display: flex; align-items: center; gap: 10px; font-size: 15px; font-weight: 600; flex-wrap: wrap; }
+    .badge {
+      background: #232934; color: #79c0ff; padding: 3px 8px; border-radius: 5px;
+      font-family: monospace; font-size: 12px; border: 1px solid #303a4b;
+    }
+    .eq-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .eq-body { display: block; }
+    .eq-card.collapsed .eq-body { display: none; }
+
+    canvas {
+      width: 100%; height: 290px; background: #0c0e12; border: 1px solid var(--border);
+      border-radius: 8px; display: block; cursor: crosshair; touch-action: none;
+    }
+    .table-wrap { overflow-x: auto; margin-top: 14px; }
+    table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+    th {
+      text-align: left; color: var(--muted); font-weight: 500; padding: 7px 8px;
+      border-bottom: 1px solid var(--border); white-space: nowrap;
+    }
+    td { padding: 6px 8px; border-bottom: 1px solid #222730; white-space: nowrap; }
+    tr.selected { background: rgba(59, 130, 246, 0.12); }
+    tr:hover { background: rgba(255, 255, 255, 0.03); }
+    .dot {
+      display: inline-block; width: 11px; height: 11px; border-radius: 50%;
+      margin-right: 6px; vertical-align: middle;
+    }
+    td input[type="number"] { width: 78px; padding: 4px 6px; font-variant-numeric: tabular-nums; }
+    td select { padding: 4px 6px; }
+    .addr-mono { font-family: monospace; color: #a5d6ff; }
+    .tx-bar {
+      max-width: 1100px; margin: 16px auto 0 auto; background: #0c0e12; border: 1px solid var(--border);
+      border-radius: 8px; padding: 10px 14px; font-family: monospace; font-size: 12px; color: #7ee787;
+      overflow-x: auto; white-space: nowrap;
+    }
+    a.back {
+      color:#8b949e; text-decoration:none; font-size:14px;
+      padding:4px 10px; border:1px solid #2b323d; border-radius:6px;
+    }
+    a.back:hover { color:#fff; }
+  </style>
+</head>
+<body>
+
+<div class="topbar">
+  <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+    <a href="/dsp" class="back">← Back</a>
+    <h1>Parametric EQ — ADAU1467 (Fs = 48 кГц)</h1>
+  </div>
+  <div class="add-form">
+    <input type="text" id="newName" placeholder="Название (напр. Main EQ)" value="Main PEQ" style="width: 150px;">
+    <input type="text" id="newBase" placeholder="BASE (0x0070)" value="0x0070" style="width: 100px; font-family: monospace;">
+    <label style="font-size: 13px; color: var(--muted);">Полос:
+      <input type="number" id="newBands" min="1" max="15" value="6" style="width: 58px;">
+    </label>
+    <button class="primary" onclick="addEqBlock()">+ Добавить график EQ</button>
+    <button onclick="toggleAllBlocks(true)" title="Свернуть все блоки">Свернуть все</button>
+    <button onclick="toggleAllBlocks(false)" title="Развернуть все блоки">Развернуть все</button>
+  </div>
+</div>
+
+<div class="eq-list" id="eqList"></div>
+<div class="tx-bar" id="txLog">Ожидание изменения параметров... (здесь отображается статус PEQ / Safeload)</div>
+
+<script>
+  const FS = 48000;
+  const COLORS = [
+    '#3b82f6', '#10b981', '#f59e0b', '#ec4899', '#8b5cf6',
+    '#06b6d4', '#f97316', '#84cc16', '#e11d48', '#14b8a6',
+    '#a855f7', '#eab308', '#6366f1', '#22c55e', '#f43f5e'
+  ];
+  const TYPES = ['peaking','lowshelf','highshelf','lpf','hpf','notch'];
+
+  let eqBlocks = [];
+  let nextBlockId = 1;
+  let saveTimer = null;
+
+  function calcBiquad(band) {
+    if (band.bypass) {
+      return { b0: 1.0, b1: 0.0, b2: 0.0, a1: 0.0, a2: 0.0 };
+    }
+    const f0 = Math.max(10, Math.min(FS * 0.48, band.freq));
+    const Q = Math.max(0.1, Math.min(25, band.q));
+    const gainDB = band.gain;
+    const A = Math.pow(10, gainDB / 40);
+    const w0 = (2 * Math.PI * f0) / FS;
+    const cosW0 = Math.cos(w0);
+    const sinW0 = Math.sin(w0);
+    const alpha = sinW0 / (2 * Q);
+
+    let b0, b1, b2, a0, a1, a2;
+    switch (band.type) {
+      case 'peaking':
+        b0 = 1 + alpha * A;
+        b1 = -2 * cosW0;
+        b2 = 1 - alpha * A;
+        a0 = 1 + alpha / A;
+        a1 = -2 * cosW0;
+        a2 = 1 - alpha / A;
+        break;
+      case 'lowshelf': {
+        const s = 2 * Math.sqrt(A) * alpha;
+        b0 = A * ((A + 1) - (A - 1) * cosW0 + s);
+        b1 = 2 * A * ((A - 1) - (A + 1) * cosW0);
+        b2 = A * ((A + 1) - (A - 1) * cosW0 - s);
+        a0 = (A + 1) + (A - 1) * cosW0 + s;
+        a1 = -2 * ((A - 1) + (A + 1) * cosW0);
+        a2 = (A + 1) + (A - 1) * cosW0 - s;
+        break;
+      }
+      case 'highshelf': {
+        const s = 2 * Math.sqrt(A) * alpha;
+        b0 = A * ((A + 1) + (A - 1) * cosW0 + s);
+        b1 = -2 * A * ((A - 1) + (A + 1) * cosW0);
+        b2 = A * ((A + 1) + (A - 1) * cosW0 - s);
+        a0 = (A + 1) - (A - 1) * cosW0 + s;
+        a1 = 2 * ((A - 1) - (A + 1) * cosW0);
+        a2 = (A + 1) - (A - 1) * cosW0 - s;
+        break;
+      }
+      case 'lpf':
+        b0 = (1 - cosW0) / 2;
+        b1 = 1 - cosW0;
+        b2 = (1 - cosW0) / 2;
+        a0 = 1 + alpha;
+        a1 = -2 * cosW0;
+        a2 = 1 - alpha;
+        break;
+      case 'hpf':
+        b0 = (1 + cosW0) / 2;
+        b1 = -(1 + cosW0);
+        b2 = (1 + cosW0) / 2;
+        a0 = 1 + alpha;
+        a1 = -2 * cosW0;
+        a2 = 1 - alpha;
+        break;
+      case 'notch':
+        b0 = 1;
+        b1 = -2 * cosW0;
+        b2 = 1;
+        a0 = 1 + alpha;
+        a1 = -2 * cosW0;
+        a2 = 1 - alpha;
+        break;
+    }
+    return {
+      b0: b0 / a0,
+      b1: b1 / a0,
+      b2: b2 / a0,
+      a1: -(a1 / a0),
+      a2: -(a2 / a0)
+    };
+  }
+
+  function biquadMagDB(c, freq) {
+    const w = (2 * Math.PI * freq) / FS;
+    const cos1 = Math.cos(w), sin1 = Math.sin(w);
+    const cos2 = Math.cos(2 * w), sin2 = Math.sin(2 * w);
+    const numRe = c.b0 + c.b1 * cos1 + c.b2 * cos2;
+    const numIm = -(c.b1 * sin1 + c.b2 * sin2);
+    const denRe = 1 - c.a1 * cos1 - c.a2 * cos2;
+    const denIm = c.a1 * sin1 + c.a2 * sin2;
+    const mag2 = (numRe * numRe + numIm * numIm) / Math.max(denRe * denRe + denIm * denIm, 1e-24);
+    return 10 * Math.log10(Math.max(mag2, 1e-12));
+  }
+
+  let lastBandSendMs = 0;
+  function sendBandToDSP(block, bandIdx, force) {
+    const now = performance.now();
+    if (!force && now - lastBandSendMs < 30) return;
+    lastBandSendMs = now;
+
+    const band = block.bands[bandIdx];
+    const addr = block.baseAddr + bandIdx * 5;
+    const c = calcBiquad(band);
+    const words = band.bypass ? [0, 0, 1.0, 0, 0] : [c.b2, c.b1, c.b0, c.a2, c.a1];
+
+    const log = document.getElementById('txLog');
+    log.textContent = `Safeload -> 0x${addr.toString(16).toUpperCase().padStart(4,'0')} [${words.map(v => v.toFixed(6)).join(', ')}]`;
+
+    fetch('/api/peq/band', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ addr, coeffs: words })
+    }).then(r => r.json()).then(j => {
+      if (!j.success) console.error('safeload failed:', j.error);
+    }).catch(e => console.error(e));
+
+    scheduleSave();
+  }
+
+  function scheduleSave() {
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(saveConfig, 500);
+  }
+
+  function saveConfig() {
+    const blocks = eqBlocks.map(b => ({
+      name: b.name,
+      base_addr: b.baseAddr,
+      count: b.bands.length,
+      bands: b.bands.map(band => {
+        const c = calcBiquad(band);
+        return [
+          TYPES.indexOf(band.type),
+          band.bypass ? 1 : 0,
+          band.freq,
+          band.q,
+          band.gain,
+          c.b2, c.b1, c.b0, c.a2, c.a1
+        ];
+      })
+    }));
+    fetch('/api/peq/config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ blocks })
+    }).then(r => r.json()).then(j => {
+      const log = document.getElementById('txLog');
+      log.textContent = j.success ? '✓ Config saved to NVS' : ('✗ ' + j.error);
+      log.style.color = j.success ? '#7ee787' : '#ff7b72';
+    }).catch(e => {
+      const log = document.getElementById('txLog');
+      log.textContent = '✗ ' + e.message;
+      log.style.color = '#ff7b72';
+    });
+  }
+
+  function addEqBlock(customName, customBase, customCount) {
+    const name = customName || document.getElementById('newName').value.trim() || `PEQ ${nextBlockId}`;
+    const baseStr = customBase || document.getElementById('newBase').value.trim();
+    const baseAddr = parseInt(baseStr, baseStr.startsWith('0x') ? 16 : 10) || 0x0070;
+    const count = Math.max(1, Math.min(15, parseInt(customCount || document.getElementById('newBands').value, 10) || 6));
+
+    const bands = [];
+    for (let i = 0; i < count; i++) {
+      const t = count === 1 ? 0.5 : i / (count - 1);
+      const freq = Math.round(40 * Math.pow(12000 / 40, t));
+      bands.push({
+        type: 'peaking',
+        freq,
+        q: 1.41,
+        gain: 0.0,
+        bypass: false,
+        color: COLORS[i % COLORS.length]
+      });
+    }
+
+    const block = {
+      id: nextBlockId++,
+      name,
+      baseAddr,
+      collapsed: true,       /* по умолчанию свёрнуто */
+      selectedBand: 0,
+      dragMode: null,
+      bands
+    };
+
+    eqBlocks.push(block);
+    renderAll();
+    block.bands.forEach((b, k) => sendBandToDSP(block, k, true));
+    scheduleSave();
+  }
+
+  function toggleCollapse(id) {
+    const block = eqBlocks.find(b => b.id === id);
+    if (!block) return;
+    block.collapsed = !block.collapsed;
+    renderAll();
+  }
+
+  function toggleAllBlocks(collapseState) {
+    eqBlocks.forEach(b => { b.collapsed = collapseState; });
+    renderAll();
+  }
+
+  function removeEqBlock(id) {
+    const block = eqBlocks.find(b => b.id === id);
+    if (block) {
+      const flat = [0, 0, 1.0, 0, 0];
+      block.bands.forEach((b, k) => {
+        fetch('/api/peq/band', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ addr: block.baseAddr + k * 5, coeffs: flat })
+        });
+      });
+    }
+    eqBlocks = eqBlocks.filter(b => b.id !== id);
+    renderAll();
+    scheduleSave();
+  }
+
+  function resetBlockFlat(id) {
+    const block = eqBlocks.find(b => b.id === id);
+    if (!block) return;
+    block.bands.forEach((b, idx) => {
+      b.gain = 0;
+      b.bypass = false;
+      sendBandToDSP(block, idx, true);
+    });
+    renderAll();
+  }
+
+  function renderAll() {
+    const container = document.getElementById('eqList');
+    container.innerHTML = '';
+
+    eqBlocks.forEach(block => {
+      const endAddr = block.baseAddr + block.bands.length * 5 - 1;
+      const activeCount = block.bands.filter(b => !b.bypass &&
+        (b.gain !== 0 || b.type === 'lpf' || b.type === 'hpf' || b.type === 'notch')).length;
+      const card = document.createElement('div');
+      card.className = 'eq-card' + (block.collapsed ? ' collapsed' : '');
+      card.innerHTML = `
+        <div class="eq-header" onclick="toggleCollapse(${block.id})">
+          <div class="eq-title">
+            <button type="button" class="toggle-btn" title="${block.collapsed ? 'Развернуть' : 'Свернуть'}"
+              onclick="event.stopPropagation(); toggleCollapse(${block.id})">${block.collapsed ? '▶' : '▼'}</button>
+            <span>${block.name}</span>
+            <span class="badge">BASE: 0x${block.baseAddr.toString(16).toUpperCase().padStart(4, '0')} .. 0x${endAddr.toString(16).toUpperCase().padStart(4, '0')} (${block.bands.length} полос)</span>
+            ${block.collapsed ? `<span class="badge" style="color:#a5d6ff;">Активно полос: ${activeCount}</span>` : ''}
+          </div>
+          <div class="eq-actions" onclick="event.stopPropagation()">
+            <button onclick="resetBlockFlat(${block.id})">Сбросить в 0 дБ</button>
+            <button class="danger" onclick="removeEqBlock(${block.id})">Удалить блок</button>
+          </div>
+        </div>
+        <div class="eq-body">
+          <canvas id="canvas_${block.id}"></canvas>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Полоса</th>
+                  <th>Адрес (5 слов)</th>
+                  <th>Тип фильтра</th>
+                  <th>Частота (Гц)</th>
+                  <th>Q (Добротность)</th>
+                  <th>Boost / Gain (дБ)</th>
+                  <th>Bypass</th>
+                </tr>
+              </thead>
+              <tbody id="tbody_${block.id}"></tbody>
+            </table>
+          </div>
+        </div>
+      `;
+      container.appendChild(card);
+
+      if (!block.collapsed) {
+        renderTable(block);
+        setupCanvas(block);
+      }
+    });
+  }
+
+  function renderTable(block) {
+    const tbody = document.getElementById(`tbody_${block.id}`);
+    if (!tbody) return;
+    tbody.innerHTML = '';
+
+    block.bands.forEach((b, idx) => {
+      const tr = document.createElement('tr');
+      if (idx === block.selectedBand) tr.className = 'selected';
+      tr.onclick = (e) => {
+        if (e.target.tagName !== 'INPUT' && e.target.tagName !== 'SELECT') {
+          selectBand(block.id, idx);
+        }
+      };
+      const addrStart = block.baseAddr + idx * 5;
+      const addrEnd = addrStart + 4;
+      const addrStr = `0x${addrStart.toString(16).toUpperCase().padStart(4, '0')}..0x${addrEnd.toString(16).toUpperCase().padStart(4, '0')}`;
+      const noGain = b.type === 'lpf' || b.type === 'hpf' || b.type === 'notch';
+
+      tr.innerHTML = `
+        <td><span class="dot" style="background:${b.color}"></span><b>Filter ${idx + 1}</b></td>
+        <td class="addr-mono">${addrStr}</td>
+        <td>
+          <select onchange="updateBandParam(${block.id}, ${idx}, 'type', this.value)">
+            <option value="peaking" ${b.type === 'peaking' ? 'selected' : ''}>Peaking</option>
+            <option value="lowshelf" ${b.type === 'lowshelf' ? 'selected' : ''}>Low Shelf</option>
+            <option value="highshelf" ${b.type === 'highshelf' ? 'selected' : ''}>High Shelf</option>
+            <option value="lpf" ${b.type === 'lpf' ? 'selected' : ''}>Low-Pass (LPF)</option>
+            <option value="hpf" ${b.type === 'hpf' ? 'selected' : ''}>High-Pass (HPF)</option>
+            <option value="notch" ${b.type === 'notch' ? 'selected' : ''}>Notch</option>
+          </select>
+        </td>
+        <td><input type="number" min="20" max="20000" step="1" value="${Math.round(b.freq)}" oninput="updateBandParam(${block.id}, ${idx}, 'freq', parseFloat(this.value))"></td>
+        <td><input type="number" min="0.1" max="20" step="0.05" value="${b.q.toFixed(2)}" oninput="updateBandParam(${block.id}, ${idx}, 'q', parseFloat(this.value))"></td>
+        <td><input type="number" min="-24" max="24" step="0.1" value="${b.gain.toFixed(1)}" ${noGain ? 'disabled' : ''} oninput="updateBandParam(${block.id}, ${idx}, 'gain', parseFloat(this.value))"></td>
+        <td><input type="checkbox" ${b.bypass ? 'checked' : ''} onchange="updateBandParam(${block.id}, ${idx}, 'bypass', this.checked)"></td>
+      `;
+      tbody.appendChild(tr);
+    });
+  }
+
+  function selectBand(blockId, idx) {
+    const block = eqBlocks.find(b => b.id === blockId);
+    if (!block) return;
+    block.selectedBand = idx;
+    renderTable(block);
+    drawCanvas(block);
+  }
+
+  function updateBandParam(blockId, idx, key, val) {
+    const block = eqBlocks.find(b => b.id === blockId);
+    if (!block || (typeof val === 'number' && isNaN(val))) return;
+    block.selectedBand = idx;
+    block.bands[idx][key] = val;
+    if (key === 'type') renderTable(block);
+    drawCanvas(block);
+    sendBandToDSP(block, idx, true);
+  }
+
+  function setupCanvas(block) {
+    const canvas = document.getElementById(`canvas_${block.id}`);
+    if (!canvas) return;
+
+    const getCoords = (e) => {
+      const rect = canvas.getBoundingClientRect();
+      const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+      const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+      return { x: clientX - rect.left, y: clientY - rect.top, W: rect.width, H: rect.height };
+    };
+
+    const pad = { top: 18, right: 20, bottom: 26, left: 44 };
+    const logMin = Math.log10(20), logMax = Math.log10(20000);
+    const minDB = -24, maxDB = 24;
+
+    const freqToX = (f, W) => pad.left + ((Math.log10(f) - logMin) / (logMax - logMin)) * (W - pad.left - pad.right);
+    const xToFreq = (x, W) => Math.pow(10, logMin + ((x - pad.left) / (W - pad.left - pad.right)) * (logMax - logMin));
+    const dbToY = (db, H) => pad.top + ((maxDB - db) / (maxDB - minDB)) * (H - pad.top - pad.bottom);
+    const yToDb = (y, H) => maxDB - ((y - pad.top) / (H - pad.top - pad.bottom)) * (maxDB - minDB);
+
+    canvas.onpointerdown = (e) => {
+      const { x, y, W, H } = getCoords(e);
+      const sel = block.bands[block.selectedBand];
+      if (sel) {
+        const sx = freqToX(sel.freq, W);
+        const sy = dbToY(sel.type === 'lpf' || sel.type === 'hpf' || sel.type === 'notch' ? 0 : sel.gain, H) - 18;
+        if (Math.abs(x - sx) <= 22 && Math.abs(y - sy) <= 8) {
+          block.dragMode = 'q';
+          canvas.setPointerCapture(e.pointerId);
+          return;
+        }
+      }
+      let bestIdx = -1, bestDist = 18;
+      block.bands.forEach((b, idx) => {
+        const bx = freqToX(b.freq, W);
+        const by = dbToY(b.type === 'lpf' || b.type === 'hpf' || b.type === 'notch' ? 0 : b.gain, H);
+        const dist = Math.hypot(x - bx, y - by);
+        if (dist < bestDist) { bestDist = dist; bestIdx = idx; }
+      });
+      if (bestIdx !== -1) {
+        block.selectedBand = bestIdx;
+        block.dragMode = 'pos';
+        canvas.setPointerCapture(e.pointerId);
+        renderTable(block);
+        drawCanvas(block);
+      }
+    };
+
+    canvas.onpointermove = (e) => {
+      if (!block.dragMode) return;
+      const { x, y, W, H } = getCoords(e);
+      const b = block.bands[block.selectedBand];
+      if (!b) return;
+
+      if (block.dragMode === 'pos') {
+        b.freq = Math.round(Math.max(20, Math.min(20000, xToFreq(x, W))));
+        if (b.type !== 'lpf' && b.type !== 'hpf' && b.type !== 'notch') {
+          b.gain = Math.round(Math.max(-24, Math.min(24, yToDb(y, H))) * 10) / 10;
+        }
+      } else if (block.dragMode === 'q') {
+        const bx = freqToX(b.freq, W);
+        const dx = Math.max(4, Math.abs(x - bx));
+        b.q = Math.round(Math.max(0.2, Math.min(18, 28 / dx)) * 100) / 100;
+      }
+
+      renderTable(block);
+      drawCanvas(block);
+      sendBandToDSP(block, block.selectedBand);
+    };
+
+    canvas.onpointerup = () => {
+      if (block.dragMode) {
+        sendBandToDSP(block, block.selectedBand, true);
+        scheduleSave();
+      }
+      block.dragMode = null;
+    };
+
+    canvas.onwheel = (e) => {
+      e.preventDefault();
+      const b = block.bands[block.selectedBand];
+      if (!b) return;
+      const factor = e.deltaY < 0 ? 1.08 : 0.92;
+      b.q = Math.round(Math.max(0.1, Math.min(20, b.q * factor)) * 100) / 100;
+      renderTable(block);
+      drawCanvas(block);
+      sendBandToDSP(block, block.selectedBand);
+    };
+
+    drawCanvas(block);
+  }
+
+  function drawCanvas(block) {
+    if (block.collapsed) return;
+    const canvas = document.getElementById(`canvas_${block.id}`);
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    const dpr = window.devicePixelRatio || 1;
+    const rect = canvas.getBoundingClientRect();
+    canvas.width = rect.width * dpr;
+    canvas.height = rect.height * dpr;
+    ctx.scale(dpr, dpr);
+
+    const W = rect.width, H = rect.height;
+    const pad = { top: 18, right: 20, bottom: 26, left: 44 };
+    const plotW = W - pad.left - pad.right;
+    const plotH = H - pad.top - pad.bottom;
+    const logMin = Math.log10(20), logMax = Math.log10(20000);
+    const minDB = -24, maxDB = 24;
+
+    const freqToX = f => pad.left + ((Math.log10(f) - logMin) / (logMax - logMin)) * plotW;
+    const dbToY = db => pad.top + ((maxDB - db) / (maxDB - minDB)) * plotH;
+
+    ctx.clearRect(0, 0, W, H);
+
+    const gridFreqs = [20, 30, 40, 50, 60, 80, 100, 200, 300, 400, 500, 600, 800, 1000, 2000, 3000, 4000, 5000, 6000, 8000, 10000, 20000];
+    const labelFreqs = [20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000];
+    ctx.font = '11px sans-serif';
+    ctx.textAlign = 'center';
+
+    gridFreqs.forEach(f => {
+      const x = freqToX(f);
+      ctx.strokeStyle = '#1e232c';
+      ctx.beginPath(); ctx.moveTo(x, pad.top); ctx.lineTo(x, H - pad.bottom); ctx.stroke();
+      if (labelFreqs.includes(f)) {
+        ctx.fillStyle = '#7d8590';
+        ctx.fillText(f >= 1000 ? `${f / 1000}k` : f, x, H - 8);
+      }
+    });
+
+    ctx.textAlign = 'right';
+    for (let db = -24; db <= 24; db += 6) {
+      const y = dbToY(db);
+      ctx.strokeStyle = db === 0 ? '#3b4454' : '#1e232c';
+      ctx.beginPath(); ctx.moveTo(pad.left, y); ctx.lineTo(W - pad.right, y); ctx.stroke();
+      ctx.fillStyle = '#7d8590';
+      ctx.fillText(`${db > 0 ? '+' : ''}${db}`, pad.left - 8, y + 4);
+    }
+
+    const coeffsList = block.bands.map(b => calcBiquad(b));
+    const steps = 320;
+
+    const selIdx = block.selectedBand;
+    if (block.bands[selIdx] && !block.bands[selIdx].bypass) {
+      ctx.fillStyle = block.bands[selIdx].color + '26';
+      ctx.beginPath();
+      ctx.moveTo(pad.left, dbToY(0));
+      for (let i = 0; i <= steps; i++) {
+        const f = Math.pow(10, logMin + (i / steps) * (logMax - logMin));
+        const db = biquadMagDB(coeffsList[selIdx], f);
+        ctx.lineTo(freqToX(f), Math.max(pad.top, Math.min(H - pad.bottom, dbToY(db))));
+      }
+      ctx.lineTo(W - pad.right, dbToY(0));
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    ctx.strokeStyle = '#f8fafc';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    for (let i = 0; i <= steps; i++) {
+      const f = Math.pow(10, logMin + (i / steps) * (logMax - logMin));
+      let totalDB = 0;
+      coeffsList.forEach(c => { totalDB += biquadMagDB(c, f); });
+      const x = freqToX(f);
+      const y = Math.max(pad.top, Math.min(H - pad.bottom, dbToY(totalDB)));
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+
+    block.bands.forEach((b, idx) => {
+      const x = freqToX(b.freq);
+      const y = dbToY(b.type === 'lpf' || b.type === 'hpf' || b.type === 'notch' ? 0 : b.gain);
+      const isSel = idx === selIdx;
+
+      if (isSel) {
+        const qWidth = Math.max(10, Math.min(45, 56 / b.q));
+        ctx.strokeStyle = '#e6edf3';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(x - qWidth / 2, y - 18);
+        ctx.lineTo(x + qWidth / 2, y - 18);
+        ctx.stroke();
+        ctx.fillStyle = '#e6edf3';
+        ctx.fillRect(x - qWidth / 2 - 2, y - 20, 4, 4);
+        ctx.fillRect(x + qWidth / 2 - 2, y - 20, 4, 4);
+      }
+
+      ctx.beginPath();
+      ctx.arc(x, y, isSel ? 7.5 : 6, 0, Math.PI * 2);
+      ctx.fillStyle = b.bypass ? '#484f58' : b.color;
+      ctx.fill();
+      ctx.lineWidth = isSel ? 2 : 1.2;
+      ctx.strokeStyle = isSel ? '#ffffff' : '#0c0e12';
+      ctx.stroke();
+
+      ctx.fillStyle = '#ffffff';
+      ctx.font = 'bold 9px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(idx + 1, x, y + 3);
+    });
+  }
+
+  window.addEventListener('resize', () => eqBlocks.forEach(drawCanvas));
+
+  async function initPEQ() {
+    try {
+      const r = await fetch('/api/peq/config', {cache:'no-store'});
+      const j = await r.json();
+      if (j.success && j.blocks && j.blocks.length > 0) {
+        eqBlocks = j.blocks.map((b, i) => ({
+          id: nextBlockId++,
+          name: b.name,
+          baseAddr: b.base_addr,
+          collapsed: true,           /* по умолчанию свёрнуто */
+          selectedBand: 0,
+          dragMode: null,
+          bands: b.bands.map((arr, k) => ({
+            type: TYPES[arr[0]] || 'peaking',
+            bypass: !!arr[1],
+            freq: arr[2],
+            q: arr[3],
+            gain: arr[4],
+            color: COLORS[k % COLORS.length]
+          }))
+        }));
+        renderAll();
+      } else {
+        addEqBlock('Main Parametric EQ', '0x0070', 6);
+      }
+    } catch (e) {
+      console.error('initPEQ:', e);
+      addEqBlock('Main Parametric EQ', '0x0070', 6);
+    }
+  }
+  initPEQ();
+</script>
+</body>
+</html>

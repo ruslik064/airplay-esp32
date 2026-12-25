@@ -26,6 +26,15 @@
 <main class='page'>
 <h1>DSP Control</h1>
 
+<div class='card' style='padding:12px 16px;display:flex;flex-wrap:wrap;gap:14px;align-items:center'>
+  <a href='/peq' class='btn btn-primary' style='text-decoration:none'>PEQ Manager →</a>
+  <label style='display:flex;align-items:center;gap:8px;cursor:pointer;color:#ccc;font-size:13px'>
+    <input type='checkbox' id='peq-apply-boot' style='width:18px;height:18px'>
+    <span>PEQ enable (apply on boot)</span>
+  </label>
+  <span id='peq-apply-msg' style='font-size:11px;color:#888'></span>
+</div>
+
 <!-- SELFBOOT -->
 <div class='card'>
   <h2>SELFBOOT</h2>
@@ -1491,6 +1500,35 @@ setInterval(loadParams, 3000);
 
 sampleRateLoad();
 customLoad();
+
+/* === PEQ enable (apply on boot) === */
+(function(){
+  const cb = document.getElementById('peq-apply-boot');
+  const msg = document.getElementById('peq-apply-msg');
+  if (!cb) return;
+  fetch('/api/peq/apply_on_boot', {cache:'no-store'})
+    .then(r => r.json())
+    .then(j => { if (j.success) cb.checked = !!j.on; })
+    .catch(console.error);
+  cb.addEventListener('change', function() {
+    fetch('/api/peq/apply_on_boot', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ on: cb.checked })
+    }).then(r => r.json()).then(j => {
+      if (j.success) {
+        msg.textContent = cb.checked ? '✓ Enabled' : '✓ Disabled';
+        msg.style.color = '#3fb950';
+        setTimeout(() => { msg.textContent = ''; }, 2000);
+      } else {
+        msg.textContent = '✗ ' + (j.error || 'Failed');
+        msg.style.color = '#f85149';
+      }
+    }).catch(e => { msg.textContent = '✗ ' + e.message; msg.style.color = '#f85149'; });
+  });
+})();
+
+
 
 window.saveMap       = saveMap;
 window.resetMap      = resetMap;

@@ -19,6 +19,7 @@
 #include "esp_wifi.h"
 #include "dsp_control.h"
 #include "dsp_custom.h"
+#include "dsp_peq.h"
 
 #include "playback_control.h"
 #include "settings.h"
@@ -437,6 +438,168 @@ static esp_err_t dsp_samplerate_post_handler(httpd_req_t *req) {
     return ESP_OK;
 }
 
+
+/* ===================== PEQ ===================== */
+
+static esp_err_t peq_band_handler(httpd_req_t *req) {
+    char *body = recv_body(req, 512);
+    if (!body) { httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "No body"); return ESP_FAIL; }
+    cJSON *in = cJSON_Parse(body); free(body);
+    if (!in) { httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Bad JSON"); return ESP_FAIL; }
+
+    cJSON *addr_j = cJSON_GetObjectItem(in, "addr");
+    cJSON *c_j    = cJSON_GetObjectItem(in, "coeffs");
+    esp_err_t err = ESP_ERR_INVALID_ARG;
+    if (addr_j && cJSON_IsNumber(addr_j) &&
+        cJSON_IsArray(c_j) && cJSON_GetArraySize(c_j) == 5) {
+        float c[5];
+        for (int i = 0; i < 5; i++) {
+            cJSON *v = cJSON_GetArrayItem(c_j, i);
+            c[i] = cJSON_IsNumber(v) ? (float)v->valuedouble : 0.0f;
+        }
+        err = dsp_peq_band((uint16_t)addr_j->valueint, c);
+    }
+    cJSON_Delete(in);
+
+    cJSON *resp = cJSON_CreateObject();
+    cJSON_AddBoolToObject(resp, "success", err == ESP_OK);
+    if (err != ESP_OK) cJSON_AddStringToObject(resp, "error", esp_err_to_name(err));
+    char *s = cJSON_PrintUnformatted(resp);
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_sendstr(req, s);
+    free(s); cJSON_Delete(resp);
+    return ESP_OK;
+}
+
+static esp_err_t peq_config_get_handler(httpd_req_t *req) {
+    cJSON *j = cJSON_CreateObject();
+    cJSON *arr = cJSON_AddArrayToObject(j, "blocks");
+    int n = dsp_peq_block_count();
+    for (int i = 0; i < n; i++) {
+        dsp_peq_block_t blk;
+        if (!dsp_peq_get_block((uint8_t)i, &blk)) continue;
+        cJSON *bo = cJSON_CreateObject();
+        cJSON_AddStringToObject(bo, "name", blk.name);
+        cJSON_AddNumberToObject(bo, "base_addr", blk.base_addr);
+        cJSON_AddNumberToObject(bo, "count", blk.count);
+        cJSON *ba = cJSON_AddArrayToObject(bo, "bands");
+        for (int k = 0; k < blk.count && k < DSP_PEQ_MAX_BANDS; k++) {
+            const dsp_peq_band_t *band = &blk.bands[k];
+            cJSON *a = cJSON_CreateArray();
+            cJSON_AddItemToArray(a, cJSON_CreateNumber(band->type));
+            cJSON_AddItemToArray(a, cJSON_CreateNumber(band->bypass ? 1 : 0));
+            cJSON_AddItemToArray(a, cJSON_CreateNumber((double)band->freq));
+            cJSON_AddItemToArray(a, cJSON_CreateNumber((double)band->q));
+            cJSON_AddItemToArray(a, cJSON_CreateNumber((double)band->gain));
+            for (int m = 0; m < 5; m++)
+                cJSON_AddItemToArray(a, cJSON_CreateNumber((double)band->coeffs[m]));
+            cJSON_AddItemToArray(ba, a);
+        }
+        cJSON_AddItemToArray(arr, bo);
+    }
+    cJSON_AddBoolToObject(j, "apply_on_boot", dsp_peq_apply_on_boot());
+    cJSON_AddBoolToObject(j, "success", true);
+    char *s = cJSON_PrintUnformatted(j);
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    httpd_resp_sendstr(req, s);
+    free(s); cJSON_Delete(j);
+    return ESP_OK;
+}
+
+static esp_err_t peq_config_post_handler(httpd_req_t *req) {
+    char *body = recv_body(req, 24576);
+    if (!body) { httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "No body"); return ESP_FAIL; }
+    cJSON *in = cJSON_Parse(body); free(body);
+    if (!in) { httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Bad JSON"); return ESP_FAIL; }
+
+    esp_err_t err = ESP_ERR_INVALID_ARG;
+    cJSON *arr = cJSON_GetObjectItem(in, "blocks");
+    if (cJSON_IsArray(arr)) {
+        int n = cJSON_GetArraySize(arr);
+        if (n > DSP_PEQ_MAX_BLOCKS) n = DSP_PEQ_MAX_BLOCKS;
+        dsp_peq_block_t *blocks = calloc(n, sizeof(dsp_peq_block_t));
+        if (blocks) {
+            for (int i = 0; i < n; i++) {
+                cJSON *bo = cJSON_GetArrayItem(arr, i);
+                cJSON *nm = cJSON_GetObjectItem(bo, "name");
+                if (cJSON_IsString(nm) && nm->valuestring)
+                    snprintf(blocks[i].name, sizeof(blocks[i].name), "%s", nm->valuestring);
+                cJSON *baddr = cJSON_GetObjectItem(bo, "base_addr");
+                if (baddr && cJSON_IsNumber(baddr)) blocks[i].base_addr = (uint16_t)baddr->valueint;
+                cJSON *bands = cJSON_GetObjectItem(bo, "bands");
+                if (cJSON_IsArray(bands)) {
+                    int bk = cJSON_GetArraySize(bands);
+                    if (bk > DSP_PEQ_MAX_BANDS) bk = DSP_PEQ_MAX_BANDS;
+                    blocks[i].count = (uint8_t)bk;
+                    for (int k = 0; k < bk; k++) {
+                        cJSON *ba = cJSON_GetArrayItem(bands, k);
+                        dsp_peq_band_t *band = &blocks[i].bands[k];
+                        if (cJSON_IsArray(ba) && cJSON_GetArraySize(ba) >= 10) {
+                            cJSON *v;
+                            v = cJSON_GetArrayItem(ba, 0); band->type   = cJSON_IsNumber(v) ? (uint8_t)v->valueint : 0;
+                            v = cJSON_GetArrayItem(ba, 1); band->bypass = cJSON_IsNumber(v) ? (v->valueint != 0) : 0;
+                            v = cJSON_GetArrayItem(ba, 2); band->freq   = cJSON_IsNumber(v) ? (float)v->valuedouble : 0;
+                            v = cJSON_GetArrayItem(ba, 3); band->q      = cJSON_IsNumber(v) ? (float)v->valuedouble : 1;
+                            v = cJSON_GetArrayItem(ba, 4); band->gain   = cJSON_IsNumber(v) ? (float)v->valuedouble : 0;
+                            for (int m = 0; m < 5; m++) {
+                                v = cJSON_GetArrayItem(ba, 5 + m);
+                                band->coeffs[m] = cJSON_IsNumber(v) ? (float)v->valuedouble : 0.0f;
+                            }
+                        }
+                    }
+                }
+            }
+            err = dsp_peq_set_all(blocks, (uint8_t)n);
+            free(blocks);
+        }
+    }
+    cJSON_Delete(in);
+
+    cJSON *resp = cJSON_CreateObject();
+    cJSON_AddBoolToObject(resp, "success", err == ESP_OK);
+    if (err != ESP_OK) cJSON_AddStringToObject(resp, "error", esp_err_to_name(err));
+    char *s = cJSON_PrintUnformatted(resp);
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_sendstr(req, s);
+    free(s); cJSON_Delete(resp);
+    return ESP_OK;
+}
+
+static esp_err_t peq_apply_on_boot_get_handler(httpd_req_t *req) {
+    cJSON *j = cJSON_CreateObject();
+    cJSON_AddBoolToObject(j, "on", dsp_peq_apply_on_boot());
+    cJSON_AddBoolToObject(j, "success", true);
+    char *s = cJSON_PrintUnformatted(j);
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    httpd_resp_sendstr(req, s);
+    free(s); cJSON_Delete(j);
+    return ESP_OK;
+}
+
+static esp_err_t peq_apply_on_boot_post_handler(httpd_req_t *req) {
+    char *body = recv_body(req, 64);
+    if (!body) { httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "No body"); return ESP_FAIL; }
+    cJSON *in = cJSON_Parse(body); free(body);
+    if (!in) { httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Bad JSON"); return ESP_FAIL; }
+    cJSON *on = cJSON_GetObjectItem(in, "on");
+    esp_err_t err = ESP_ERR_INVALID_ARG;
+    if (on && cJSON_IsBool(on)) err = dsp_peq_set_apply_on_boot(cJSON_IsTrue(on));
+    cJSON_Delete(in);
+
+    cJSON *resp = cJSON_CreateObject();
+    cJSON_AddBoolToObject(resp, "success", err == ESP_OK);
+    if (err == ESP_OK) cJSON_AddBoolToObject(resp, "on", dsp_peq_apply_on_boot());
+    else cJSON_AddStringToObject(resp, "error", esp_err_to_name(err));
+    char *s = cJSON_PrintUnformatted(resp);
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_sendstr(req, s);
+    free(s); cJSON_Delete(resp);
+    return ESP_OK;
+}
+
+
 /* ===================== DSP map ===================== */
 
 static esp_err_t dsp_map_get_handler(httpd_req_t *req) {
@@ -698,6 +861,7 @@ static const static_file_t STATIC_FILES[] = {
     {"/dsp", "/spiffs/www/dsp.html", "text/html"},
     {"/app.css", "/spiffs/www/app.css", "text/css; charset=utf-8"},
     {"/shell.js", "/spiffs/www/shell.js", "text/javascript; charset=utf-8"},
+    {"/peq", "/spiffs/www/peq.html", "text/html"},
 };
 
 static esp_err_t static_file_handler(httpd_req_t *req) {
@@ -3791,7 +3955,7 @@ esp_err_t web_server_start(uint16_t port) {
   // Slots are allocated up front and httpd_register_uri_handler failures are
   // unchecked, so an undercount silently drops whatever registers last, which
   // is log_stream's /ws/logs. Keep these in step with the handlers below.
-  config.max_uri_handlers = 60; // 37 here + /ws/logs, plus 5 spare
+  config.max_uri_handlers = 67; // 37 here + /ws/logs, plus 5 spare
 #ifdef CONFIG_SENDSPIN_ENABLE
   config.max_uri_handlers += 5; // /sendspin + mode get/post + unpair + reset
   // The Sendspin server holds its WebSocket open for as long as the speaker
@@ -4090,7 +4254,16 @@ httpd_uri_t u_map_get   = {.uri="/api/dsp/map",       .method=HTTP_GET,  .handle
   register_uri(&u_map_get);  register_uri(&u_map_post);  register_uri(&u_map_reset);
   register_uri(&u_val_get);  register_uri(&u_val_post);
 
-
+  httpd_uri_t u_peq_band    = {.uri="/api/peq/band",          .method=HTTP_POST, .handler=peq_band_handler};
+  httpd_uri_t u_peq_cfg_get = {.uri="/api/peq/config",        .method=HTTP_GET,  .handler=peq_config_get_handler};
+  httpd_uri_t u_peq_cfg_ps  = {.uri="/api/peq/config",        .method=HTTP_POST, .handler=peq_config_post_handler};
+  httpd_uri_t u_peq_aob_get = {.uri="/api/peq/apply_on_boot", .method=HTTP_GET,  .handler=peq_apply_on_boot_get_handler};
+  httpd_uri_t u_peq_aob_ps  = {.uri="/api/peq/apply_on_boot", .method=HTTP_POST, .handler=peq_apply_on_boot_post_handler};
+  register_uri(&u_peq_band);
+  register_uri(&u_peq_cfg_get);
+  register_uri(&u_peq_cfg_ps);
+  register_uri(&u_peq_aob_get);
+  register_uri(&u_peq_aob_ps);
 
 
 

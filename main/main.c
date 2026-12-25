@@ -56,6 +56,7 @@
 #include "dsp_bridge.h"
 #include "dsp_control.h"
 #include "dsp_custom.h"
+#include "dsp_peq.h"
 #endif
 
 #ifdef CONFIG_IR_REMOTE_ENABLE
@@ -663,6 +664,7 @@ void app_main(void) {
   dsp_selfboot_init();
   dsp_control_init();
   dsp_custom_init(); 
+  dsp_peq_init();
 #endif
 
 #ifdef CONFIG_IR_REMOTE_ENABLE
